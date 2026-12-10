@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED
 from zipfile import ZipFile
 
+from cbz_tagger.common import library
 from cbz_tagger.common.enums import Urls
 from cbz_tagger.common.input import InputEntity
 from cbz_tagger.common.input import console_selector
@@ -441,9 +442,10 @@ class EntityDB:
         manga_name = next((name for name, id in self.entity_map.items() if id == entity_id), None)
         if manga_name is None:
             raise ValueError(f"Series {entity_id} is not in the database")
-        chapter_name = f"{manga_name} - Chapter {chapter_item.padded_chapter_string}"
+        folder_name = library.series_folder(storage_path, entity_id, manga_name)
+        chapter_name = f"{library.series_title_from_folder(folder_name)} - Chapter {chapter_item.padded_chapter_string}"
 
-        chapter_filepath = os.path.join(storage_path, manga_name, chapter_name)
+        chapter_filepath = os.path.join(storage_path, folder_name, chapter_name)
         logger.info("Downloading %s...", chapter_name)
         try:
             make_directory_with_ownership(chapter_filepath)
@@ -465,7 +467,7 @@ class EntityDB:
 
             # Update the mylar series.json file
             mylar_series_json = self.to_mylar_series_json(manga_name)
-            mylar_series_json_path = os.path.join(storage_path, manga_name, "series.json")
+            mylar_series_json_path = os.path.join(storage_path, folder_name, "series.json")
             with open(mylar_series_json_path, "w", encoding="utf-8") as json_file:
                 json_file.write(mylar_series_json)
             set_file_ownership(mylar_series_json_path)

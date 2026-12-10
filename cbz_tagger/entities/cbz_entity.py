@@ -4,6 +4,7 @@ import re
 from zipfile import ZIP_DEFLATED
 from zipfile import ZipFile
 
+from cbz_tagger.common.library import series_title_from_folder
 from cbz_tagger.common.permissions import make_directory_with_ownership
 from cbz_tagger.common.permissions import set_file_ownership
 
@@ -107,8 +108,9 @@ class CbzEntity:
     def get_entity_read_path(self):
         return os.path.join(self.scan_path, self.filepath)
 
-    def get_entity_write_path(self, entity_name, chapter_number):
-        make_directory_with_ownership(os.path.join(self.storage_path, entity_name))
+    def get_entity_write_path(self, folder_name, chapter_number):
+        make_directory_with_ownership(os.path.join(self.storage_path, folder_name))
+        title = series_title_from_folder(folder_name)
         chapter_number_string = str(chapter_number)
         if "." in chapter_number_string:
             fill = 5
@@ -122,15 +124,15 @@ class CbzEntity:
         else:
             chapter_number_string = chapter_number_string.zfill(3)
         if self.chapter_is_volume:
-            return os.path.join(self.storage_path, entity_name, f"{entity_name} - Volume {chapter_number_string}.cbz")
-        return os.path.join(self.storage_path, entity_name, f"{entity_name} - Chapter {chapter_number_string}.cbz")
+            return os.path.join(self.storage_path, folder_name, f"{title} - Volume {chapter_number_string}.cbz")
+        return os.path.join(self.storage_path, folder_name, f"{title} - Chapter {chapter_number_string}.cbz")
 
-    def get_mylar_series_json_path(self, entity_name):
-        return os.path.join(self.storage_path, entity_name, "series.json")
+    def get_mylar_series_json_path(self, folder_name):
+        return os.path.join(self.storage_path, folder_name, "series.json")
 
-    def build(self, entity_name, entity_xml, entity_image_path, mylar_series_json, remove_on_write=True):
+    def build(self, folder_name, entity_xml, entity_image_path, mylar_series_json, remove_on_write=True):
         read_path = self.get_entity_read_path()
-        write_path = self.get_entity_write_path(entity_name, self.chapter_number)
+        write_path = self.get_entity_write_path(folder_name, self.chapter_number)
         cover_image_path = self.get_entity_cover_image_path(entity_image_path)
 
         if os.path.exists(write_path):
@@ -151,7 +153,7 @@ class CbzEntity:
         # Set the ownership of the file
         set_file_ownership(write_path)
 
-        mylar_series_json_path = self.get_mylar_series_json_path(entity_name)
+        mylar_series_json_path = self.get_mylar_series_json_path(folder_name)
         with open(mylar_series_json_path, "w", encoding="utf-8") as json_file:
             json_file.write(mylar_series_json)
         set_file_ownership(mylar_series_json_path)

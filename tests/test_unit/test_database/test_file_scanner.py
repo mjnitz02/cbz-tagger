@@ -154,3 +154,40 @@ def test_file_scanner_can_raises_error_on_missing_if_add_new_disabled(scanner):
     scanner.entity_database.add.assert_not_called()
     scanner.entity_database.update_manga_entity_name.assert_not_called()
     scanner.entity_database.get_comicinfo_and_image.assert_not_called()
+
+
+SCANNED_FILE = "Kanojyo to Himitsu to Koimoyou/Kanojyo to Himitsu to Koimoyou - 1.cbz"
+
+
+def test_file_scanner_process_files_into_a_new_tagged_folder(scanner, tmp_path):
+    scanner.storage_path = str(tmp_path)
+    scanner.get_cbz_comicinfo_and_image = mock.MagicMock(return_value=("Oshimai", "<xml/>", "cover.jpg", "{}"))
+    entity_id = scanner.entity_database["Kanojyo to Himitsu to Koimoyou"]
+
+    with mock.patch("cbz_tagger.database.file_scanner.CbzEntity.build") as build:
+        scanner.process(SCANNED_FILE)
+
+    build.assert_called_once_with(f"Oshimai {{mdx-{entity_id}}}", "<xml/>", "cover.jpg", "{}")
+
+
+def test_file_scanner_process_files_into_the_existing_tagged_folder(scanner, tmp_path):
+    entity_id = scanner.entity_database["Kanojyo to Himitsu to Koimoyou"]
+    (tmp_path / f"Retitled By Hand {{mdx-{entity_id}}}").mkdir()
+    scanner.storage_path = str(tmp_path)
+    scanner.get_cbz_comicinfo_and_image = mock.MagicMock(return_value=("Oshimai", "<xml/>", "cover.jpg", "{}"))
+
+    with mock.patch("cbz_tagger.database.file_scanner.CbzEntity.build") as build:
+        scanner.process(SCANNED_FILE)
+
+    build.assert_called_once_with(f"Retitled By Hand {{mdx-{entity_id}}}", "<xml/>", "cover.jpg", "{}")
+
+
+def test_file_scanner_process_skips_a_series_without_an_id(scanner, tmp_path):
+    scanner.storage_path = str(tmp_path)
+    scanner.get_cbz_comicinfo_and_image = mock.MagicMock(return_value=("Oshimai", "<xml/>", "cover.jpg", "{}"))
+
+    with mock.patch("cbz_tagger.database.file_scanner.CbzEntity.build") as build:
+        scanner.process("Unknown/Unknown - 1.cbz")
+
+    build.assert_not_called()
+    assert list(tmp_path.iterdir()) == []

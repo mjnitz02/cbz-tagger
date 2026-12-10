@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 from zipfile import BadZipFile
 
+from cbz_tagger.common import library
 from cbz_tagger.database.entity_db import EntityDB
 from cbz_tagger.entities.cbz_entity import CbzEntity
 
@@ -83,7 +84,12 @@ class FileScanner:
         cbz_entity = CbzEntity(filepath, self.config_path, self.scan_path, self.storage_path)
         entity_name, entity_xml, entity_image_path, mylar_series_json = self.get_cbz_comicinfo_and_image(cbz_entity)
         if entity_name:
-            cbz_entity.build(entity_name, entity_xml, entity_image_path, mylar_series_json)
+            entity_id = self.entity_database[cbz_entity.manga_name]
+            if entity_id is None:
+                logger.error("ERROR >> %s has metadata but no series ID, skipping.", cbz_entity.manga_name)
+                return
+            folder_name = library.series_folder(self.storage_path, entity_id, entity_name)
+            cbz_entity.build(folder_name, entity_xml, entity_image_path, mylar_series_json)
 
     def get_cbz_comicinfo_and_image(self, cbz_entity: CbzEntity):
         manga_name, chapter_number = cbz_entity.get_name_and_chapter()

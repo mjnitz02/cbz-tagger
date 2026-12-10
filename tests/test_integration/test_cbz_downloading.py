@@ -2,6 +2,8 @@ import json
 import os
 from unittest import mock
 
+SERIES_FOLDER = "Yo Kai Sangokushi Bag of Wisdom {mdx-f2def508-4407-471c-bf2c-86bea3e4e592}"
+
 
 @mock.patch("cbz_tagger.common.input.get_input")
 @mock.patch("cbz_tagger.common.input.get_raw_input")
@@ -85,7 +87,11 @@ def test_download_cbz_files_without_mark_all_tracked(
     assert len(storage_results) == missing_chapters + 1  # +1 for the series.json file
     # Verify the series.json file is correct
     with open(
-        os.path.join(integration_scanner.storage_path, "Yo Kai Sangokushi Bag of Wisdom", "series.json"),
+        os.path.join(
+            integration_scanner.storage_path,
+            "Yo Kai Sangokushi Bag of Wisdom {mdx-f2def508-4407-471c-bf2c-86bea3e4e592}",
+            "series.json",
+        ),
         encoding="utf-8",
     ) as json_file:
         result = json.load(json_file)

@@ -20,8 +20,10 @@ CBZ Tagger matches each series against a public metadata database and rewrites t
   volume and chapter numbers, chapter count, release date, authors and artists, genres, summary, language and age
   rating.
 - **Cover art** for the right volume is fetched and embedded in each file.
-- **Library layout**: files are renamed and filed into one folder per series with consistent naming, so Komga and
-  similar readers pick them up correctly.
+- **Library layout**: files are renamed and filed into one folder per series, named
+  `<title> {mdx-<series id>}/<title> - Chapter 012.cbz`. The ID in the folder name is how CBZ Tagger recognises a
+  series, so you can rename a folder's title and it still finds it. Titles are kept to letters, numbers, spaces,
+  commas and hyphens, and shortened to 75 characters. Readers such as Komga take the real title from ComicInfo.xml.
 - **Series metadata**, including publication status, is also written as a Mylar-style `series.json`, which Komga
   and other tools can read.
 - **Metadata refresh**: series in your catalog are re-checked on a schedule, so status changes, new volume
@@ -52,6 +54,10 @@ system.
 
 >[!NOTE]
 >Unless a parameter is flaged as 'optional', it is *mandatory* and a value must be provided.
+
+>[!WARNING]
+>v6.0.0 changes the library layout and is not backwards compatible. Series are written to new ID-tagged folders
+>(see **Library layout** above), and folders created by earlier versions are not recognised or moved.
 
 >[!IMPORTANT]
 >As of v5.2.0 images are published to `ghcr.io/mjnitz02/cbz-tagger`. The old Docker Hub repository
