@@ -30,3 +30,11 @@ def test_run_with_tracked_entities(scanner):
 
     mock_load.assert_called_once()
     scanner.entity_database.refresh.assert_called_once_with(scanner.storage_path)
+
+
+def test_every_load_seeds_skipped_chapters_against_storage(scanner):
+    with patch("cbz_tagger.database.entity_db.EntityDB.load", return_value=scanner.entity_database):
+        scanner.entity_database.seed_skipped = mock.MagicMock()
+        scanner.reload_scanner()
+
+    scanner.entity_database.seed_skipped.assert_called_once_with("/storage_path")

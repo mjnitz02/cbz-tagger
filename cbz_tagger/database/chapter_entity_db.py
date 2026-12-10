@@ -66,10 +66,13 @@ class ChapterEntityDB(BaseEntityDB[list[ChapterEntity]]):
         return filtered_chapters
 
     def format_content_for_entity(self, content, entity_id: str):
-        existing_chapters = self.database.get(entity_id)
-        if existing_chapters is not None:
-            content.extend(existing_chapters)
+        """The fetched list replaces the stored one; merging kept chapters gone upstream or from a previous plugin.
+
+        An empty result keeps the stored list, since a source that returns nothing has more likely failed.
+        """
         filtered_content = self.remove_chapter_duplicate_entries(content)
+        if not filtered_content:
+            return self.database.get(entity_id, [])
         return filtered_content
 
     def download(self, entity_id: str, chapter_id: str, filepath: str):

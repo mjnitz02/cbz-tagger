@@ -71,6 +71,7 @@ def test_entity_db_can_load_backwards_compatible(mock_entity_db, manga_request_i
     assert len(new_mock_entity_db.chapters) == 0
     assert len(new_mock_entity_db.entity_downloads) == 0
     assert len(new_mock_entity_db.entity_tracked) == 0
+    assert new_mock_entity_db.needs_skip_seed
 
 
 @pytest.mark.parametrize(
@@ -312,32 +313,65 @@ def test_entity_db_add_new_manga_with_update(
         simple_mock_entity_db.update_manga_entity_id.assert_called_once_with(manga_request_id)
 
 
-def test_entity_db_add_new_manga_with_tracking_and_mark_all_downloaded(
+def test_entity_db_add_new_manga_with_only_new_chapters(
     simple_mock_entity_db,
     mock_chapter_db,
     manga_name,
     manga_request_id,
-    manga_request_response,
+    tmp_path,
 ):
-    with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
-        mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
+    """Every listed chapter not on disk is skipped, and the tagged folder is created for the series."""
+    folder = tmp_path / library.series_folder_name(manga_name, manga_request_id)
+    folder.mkdir()
+    (folder / f"{manga_name} - Chapter 005.cbz").write_bytes(b"")
 
-        simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
-        simple_mock_entity_db.chapters = mock_chapter_db
-        simple_mock_entity_db.add_entity(
-            "Oshimai", manga_request_id, manga_name=manga_name, track=True, mark_as_tracked=True
-        )
+    simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
+    simple_mock_entity_db.chapters = mock_chapter_db
+    simple_mock_entity_db.add_entity(
+        "Oshimai",
+        manga_request_id,
+        manga_name=manga_name,
+        track=True,
+        only_new_chapters=True,
+        storage_path=str(tmp_path),
+    )
 
-        # Assert the entity maps are populated
-        assert simple_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
-        assert simple_mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
-        assert simple_mock_entity_db.entity_tracked == {"831b12b8-2d0e-4397-8719-1efee4c32f40"}
-        assert simple_mock_entity_db.entity_downloads == {
-            ("831b12b8-2d0e-4397-8719-1efee4c32f40", "01c86808-46fb-4108-aa5d-4e87aee8b2f1"),
-            ("831b12b8-2d0e-4397-8719-1efee4c32f40", "057c0bce-fd18-44ea-ad64-cefa92378d49"),
-            ("831b12b8-2d0e-4397-8719-1efee4c32f40", "1361d404-d03c-4fd9-97b4-2c297914b098"),
-            ("831b12b8-2d0e-4397-8719-1efee4c32f40", "19020b28-67b1-48a2-82a6-9b7ad18a5c37"),
-        }
+    assert simple_mock_entity_db.entity_tracked == {manga_request_id}
+    assert simple_mock_entity_db.entity_skipped == {manga_request_id: {3.0, 8.0, 11.0}}
+    assert simple_mock_entity_db.get_missing_chapters(str(tmp_path)) == []
+
+
+def test_entity_db_add_tracked_series_creates_its_folder(
+    simple_mock_entity_db, mock_chapter_db, manga_name, manga_request_id, tmp_path
+):
+    """A new library gets a series folder before its first download, so the storage guard lets it through."""
+    simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
+    simple_mock_entity_db.chapters = mock_chapter_db
+
+    simple_mock_entity_db.add_entity(
+        "Oshimai", manga_request_id, manga_name=manga_name, track=True, storage_path=str(tmp_path)
+    )
+
+    assert [p.name for p in tmp_path.iterdir()] == [library.series_folder_name(manga_name, manga_request_id)]
+    assert library.has_tagged_folders(str(tmp_path))
+    assert simple_mock_entity_db.entity_skipped == {}
+
+
+def test_entity_db_add_untracked_series_creates_no_folder(
+    simple_mock_entity_db, manga_name, manga_request_id, tmp_path
+):
+    simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
+    simple_mock_entity_db.add_entity("Oshimai", manga_request_id, manga_name=manga_name, storage_path=str(tmp_path))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_entity_db_add_creates_no_storage_root(simple_mock_entity_db, manga_name, manga_request_id, tmp_path):
+    simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
+    storage = tmp_path / "unmounted"
+    simple_mock_entity_db.add_entity(
+        "Oshimai", manga_request_id, manga_name=manga_name, track=True, storage_path=str(storage)
+    )
+    assert not storage.exists()
 
 
 def test_entity_db_add_new_manga_with_tracking(
@@ -358,7 +392,7 @@ def test_entity_db_add_new_manga_with_tracking(
         assert simple_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
         assert simple_mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
         assert simple_mock_entity_db.entity_tracked == {"831b12b8-2d0e-4397-8719-1efee4c32f40"}
-        assert simple_mock_entity_db.entity_downloads == set()
+        assert simple_mock_entity_db.entity_skipped == {}
 
 
 def test_entity_db_remove_entity_id_from_tracking(simple_mock_entity_db, manga_request_id):
@@ -369,25 +403,15 @@ def test_entity_db_remove_entity_id_from_tracking(simple_mock_entity_db, manga_r
         "plugin_type": "mdx",
         "plugin_id": manga_request_id,
     }
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, "chapter1"))
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, "chapter2"))
-    simple_mock_entity_db.entity_downloads.add(("other_entity", "chapter3"))
-
-    # Verify initial state
-    assert manga_request_id in simple_mock_entity_db.entity_tracked
-    assert manga_request_id in simple_mock_entity_db.entity_chapter_plugin
-    assert len(simple_mock_entity_db.entity_downloads) == 3
+    simple_mock_entity_db.entity_skipped = {manga_request_id: {1.0}, "other_entity": {2.0}}
 
     # Call the function
     simple_mock_entity_db.remove_entity_id_from_tracking(manga_request_id)
 
-    # Verify entity is removed from tracking
+    # Verify entity is removed from tracking, and only its skipped chapters go with it
     assert manga_request_id not in simple_mock_entity_db.entity_tracked
     assert manga_request_id not in simple_mock_entity_db.entity_chapter_plugin
-
-    # Verify only chapters for this entity are removed from downloads
-    assert len(simple_mock_entity_db.entity_downloads) == 1
-    assert ("other_entity", "chapter3") in simple_mock_entity_db.entity_downloads
+    assert simple_mock_entity_db.entity_skipped == {"other_entity": {2.0}}
 
     # Verify save was called
     simple_mock_entity_db.save.assert_called()
@@ -395,23 +419,11 @@ def test_entity_db_remove_entity_id_from_tracking(simple_mock_entity_db, manga_r
 
 def test_entity_db_remove_entity_id_from_tracking_not_tracked(simple_mock_entity_db, manga_request_id):
     """Test remove_entity_id_from_tracking with entity not in tracking"""
-    # Setup entity not in tracking but with downloads
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, "chapter1"))
-    simple_mock_entity_db.entity_downloads.add(("other_entity", "chapter2"))
-
-    # Verify initial state
-    assert manga_request_id not in simple_mock_entity_db.entity_tracked
-    assert len(simple_mock_entity_db.entity_downloads) == 2
-
     # Call the function
     simple_mock_entity_db.remove_entity_id_from_tracking(manga_request_id)
 
     # Verify entity still not in tracking (no change)
     assert manga_request_id not in simple_mock_entity_db.entity_tracked
-
-    # Verify downloads for this entity are still removed
-    assert len(simple_mock_entity_db.entity_downloads) == 1
-    assert ("other_entity", "chapter2") in simple_mock_entity_db.entity_downloads
 
     # Verify save was called
     simple_mock_entity_db.save.assert_called()
@@ -429,7 +441,7 @@ def test_entity_db_delete_entity_id(simple_mock_entity_db, manga_request_id):
         "plugin_type": "mdx",
         "plugin_id": manga_request_id,
     }
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, "chapter1"))
+    simple_mock_entity_db.entity_skipped[manga_request_id] = {1.0}
 
     # Mock the individual databases
     simple_mock_entity_db.metadata.database = {manga_request_id: mock.MagicMock()}
@@ -442,7 +454,6 @@ def test_entity_db_delete_entity_id(simple_mock_entity_db, manga_request_id):
     assert manga_request_id in simple_mock_entity_db.entity_names
     assert manga_request_id in simple_mock_entity_db.entity_tracked
     assert manga_request_id in simple_mock_entity_db.entity_chapter_plugin
-    assert len(simple_mock_entity_db.entity_downloads) == 1
     assert manga_request_id in simple_mock_entity_db.metadata.database
     assert manga_request_id in simple_mock_entity_db.covers.database
     assert manga_request_id in simple_mock_entity_db.volumes.database
@@ -456,7 +467,7 @@ def test_entity_db_delete_entity_id(simple_mock_entity_db, manga_request_id):
     assert manga_request_id not in simple_mock_entity_db.entity_names
     assert manga_request_id not in simple_mock_entity_db.entity_tracked
     assert manga_request_id not in simple_mock_entity_db.entity_chapter_plugin
-    assert len(simple_mock_entity_db.entity_downloads) == 0
+    assert manga_request_id not in simple_mock_entity_db.entity_skipped
     assert manga_request_id not in simple_mock_entity_db.metadata.database
     assert manga_request_id not in simple_mock_entity_db.covers.database
     assert manga_request_id not in simple_mock_entity_db.volumes.database
@@ -618,14 +629,14 @@ def test_entity_database_can_save_and_load(mock_entity_db_with_saving, temp_dir)
     assert mock_entity_db_with_saving.to_json() == entity_database.to_json()
 
 
-def test_entity_database_no_missing_chapters_with_no_tracked_entities(mock_entity_db):
-    missing_chapters = mock_entity_db.get_missing_chapters()
+def test_entity_database_no_missing_chapters_with_no_tracked_entities(mock_entity_db, tmp_path):
+    missing_chapters = mock_entity_db.get_missing_chapters(str(tmp_path))
     assert missing_chapters == []
 
 
-def test_entity_database_has_missing_chapters_with_tracked_entities(mock_entity_db, manga_request_id):
+def test_entity_database_has_missing_chapters_with_tracked_entities(mock_entity_db, manga_request_id, tmp_path):
     mock_entity_db.entity_tracked.add(manga_request_id)
-    missing_chapters = mock_entity_db.get_missing_chapters()
+    missing_chapters = mock_entity_db.get_missing_chapters(str(tmp_path))
     assert [chapter_id for (chapter_id, _) in missing_chapters] == [
         "831b12b8-2d0e-4397-8719-1efee4c32f40",
         "831b12b8-2d0e-4397-8719-1efee4c32f40",
@@ -634,10 +645,11 @@ def test_entity_database_has_missing_chapters_with_tracked_entities(mock_entity_
     ]
 
 
-def test_entity_database_calls_downloads_for_missing_chapters(mock_entity_db, manga_request_id):
+def test_entity_database_calls_downloads_for_missing_chapters(mock_entity_db, manga_request_id, manga_name, tmp_path):
+    (tmp_path / library.series_folder_name(manga_name, manga_request_id)).mkdir()
     mock_entity_db.entity_tracked.add(manga_request_id)
     mock_entity_db.download_chapter = mock.MagicMock()
-    mock_entity_db.download_missing_chapters("storage_path")
+    mock_entity_db.download_missing_chapters(str(tmp_path))
     assert mock_entity_db.download_chapter.call_count == 4
 
 
@@ -850,162 +862,6 @@ def test_update_manga_entity_id_metadata_and_find_updated_ids_with_multiple_enti
     assert sorted(updated_ids) == sorted([entity_id2, entity_id3])
 
 
-def test_entity_db_delete_chapter_entity_id_from_downloaded_chapters(simple_mock_entity_db, manga_request_id):
-    """Test delete_chapter_entity_id_from_downloaded_chapters function when chapter exists"""
-    chapter_id = "chapter-123"
-    other_chapter_id = "chapter-456"
-    other_entity_id = "other-entity-789"
-
-    # Setup entity downloads with multiple chapters
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, chapter_id))
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, other_chapter_id))
-    simple_mock_entity_db.entity_downloads.add((other_entity_id, chapter_id))
-
-    # Verify initial state
-    assert len(simple_mock_entity_db.entity_downloads) == 3
-    assert (manga_request_id, chapter_id) in simple_mock_entity_db.entity_downloads
-    assert (manga_request_id, other_chapter_id) in simple_mock_entity_db.entity_downloads
-    assert (other_entity_id, chapter_id) in simple_mock_entity_db.entity_downloads
-
-    # Call the function
-    simple_mock_entity_db.delete_chapter_entity_id_from_downloaded_chapters(manga_request_id, chapter_id)
-
-    # Verify only the specific chapter was removed
-    assert len(simple_mock_entity_db.entity_downloads) == 2
-    assert (manga_request_id, chapter_id) not in simple_mock_entity_db.entity_downloads
-    assert (manga_request_id, other_chapter_id) in simple_mock_entity_db.entity_downloads
-    assert (other_entity_id, chapter_id) in simple_mock_entity_db.entity_downloads
-
-    # Verify save was called
-    simple_mock_entity_db.save.assert_called()
-
-
-def test_entity_db_delete_chapter_entity_id_from_downloaded_chapters_not_found(simple_mock_entity_db, manga_request_id):
-    """Test delete_chapter_entity_id_from_downloaded_chapters function when chapter doesn't exist"""
-    chapter_id = "non-existent-chapter"
-    existing_chapter_id = "existing-chapter"
-
-    # Setup entity downloads with only one chapter
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, existing_chapter_id))
-
-    # Verify initial state
-    assert len(simple_mock_entity_db.entity_downloads) == 1
-    assert (manga_request_id, existing_chapter_id) in simple_mock_entity_db.entity_downloads
-    assert (manga_request_id, chapter_id) not in simple_mock_entity_db.entity_downloads
-
-    # Call the function with non-existent chapter
-    simple_mock_entity_db.delete_chapter_entity_id_from_downloaded_chapters(manga_request_id, chapter_id)
-
-    # Verify no changes were made
-    assert len(simple_mock_entity_db.entity_downloads) == 1
-    assert (manga_request_id, existing_chapter_id) in simple_mock_entity_db.entity_downloads
-
-    # Verify save was not called since no changes were made
-    simple_mock_entity_db.save.assert_not_called()
-
-
-def test_entity_db_delete_chapter_entity_id_from_downloaded_chapters_empty_downloads(
-    simple_mock_entity_db, manga_request_id
-):
-    """Test delete_chapter_entity_id_from_downloaded_chapters function when downloads set is empty"""
-    chapter_id = "chapter-123"
-
-    # Verify downloads set is empty
-    assert len(simple_mock_entity_db.entity_downloads) == 0
-
-    # Call the function
-    simple_mock_entity_db.delete_chapter_entity_id_from_downloaded_chapters(manga_request_id, chapter_id)
-
-    # Verify downloads set remains empty
-    assert len(simple_mock_entity_db.entity_downloads) == 0
-
-    # Verify save was not called since no changes were made
-    simple_mock_entity_db.save.assert_not_called()
-
-
-def test_entity_db_delete_chapter_entity_id_from_downloaded_chapters_multiple_same_chapter(simple_mock_entity_db):
-    """Test delete_chapter_entity_id_from_downloaded_chapters function with same chapter ID for different entities"""
-    entity_id_1 = "entity-1"
-    entity_id_2 = "entity-2"
-    chapter_id = "shared-chapter-id"
-
-    # Setup downloads with same chapter ID for different entities
-    simple_mock_entity_db.entity_downloads.add((entity_id_1, chapter_id))
-    simple_mock_entity_db.entity_downloads.add((entity_id_2, chapter_id))
-
-    # Verify initial state
-    assert len(simple_mock_entity_db.entity_downloads) == 2
-    assert (entity_id_1, chapter_id) in simple_mock_entity_db.entity_downloads
-    assert (entity_id_2, chapter_id) in simple_mock_entity_db.entity_downloads
-
-    # Call the function for entity_1 only
-    simple_mock_entity_db.delete_chapter_entity_id_from_downloaded_chapters(entity_id_1, chapter_id)
-
-    # Verify only entity_1's chapter was removed
-    assert len(simple_mock_entity_db.entity_downloads) == 1
-    assert (entity_id_1, chapter_id) not in simple_mock_entity_db.entity_downloads
-    assert (entity_id_2, chapter_id) in simple_mock_entity_db.entity_downloads
-
-    # Verify save was called
-    simple_mock_entity_db.save.assert_called()
-
-
-def test_entity_db_add_chapter_entity_id_to_downloaded_chapters(simple_mock_entity_db, manga_request_id):
-    """Test add_chapter_entity_id_to_downloaded_chapters adds a chapter that is not yet downloaded"""
-    chapter_id = "chapter-123"
-
-    assert (manga_request_id, chapter_id) not in simple_mock_entity_db.entity_downloads
-
-    simple_mock_entity_db.add_chapter_entity_id_to_downloaded_chapters(manga_request_id, chapter_id)
-
-    assert (manga_request_id, chapter_id) in simple_mock_entity_db.entity_downloads
-    simple_mock_entity_db.save.assert_called_once()
-
-
-def test_entity_db_add_chapter_entity_id_to_downloaded_chapters_idempotent(simple_mock_entity_db, manga_request_id):
-    """Test add_chapter_entity_id_to_downloaded_chapters is a no-op if the chapter is already downloaded"""
-    chapter_id = "chapter-123"
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, chapter_id))
-
-    simple_mock_entity_db.add_chapter_entity_id_to_downloaded_chapters(manga_request_id, chapter_id)
-
-    assert len(simple_mock_entity_db.entity_downloads) == 1
-    simple_mock_entity_db.save.assert_not_called()
-
-
-def test_entity_db_set_downloaded_chapters_add_and_remove(simple_mock_entity_db, manga_request_id):
-    """Test set_downloaded_chapters reconciles the downloaded set to match the desired chapters"""
-    chapter_1 = mock.MagicMock(entity_id="chapter-1")
-    chapter_2 = mock.MagicMock(entity_id="chapter-2")
-    chapter_3 = mock.MagicMock(entity_id="chapter-3")
-    simple_mock_entity_db.chapters.database[manga_request_id] = [chapter_1, chapter_2, chapter_3]
-
-    # Chapter 1 is currently downloaded, chapter 2 and 3 are not
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, "chapter-1"))
-
-    # Desired state: keep chapter 1, add chapter 2, leave chapter 3 out
-    simple_mock_entity_db.set_downloaded_chapters(manga_request_id, ["chapter-1", "chapter-2"])
-
-    assert (manga_request_id, "chapter-1") in simple_mock_entity_db.entity_downloads
-    assert (manga_request_id, "chapter-2") in simple_mock_entity_db.entity_downloads
-    assert (manga_request_id, "chapter-3") not in simple_mock_entity_db.entity_downloads
-    simple_mock_entity_db.save.assert_called_once()
-
-
-def test_entity_db_set_downloaded_chapters_ignores_unknown_chapters(simple_mock_entity_db, manga_request_id):
-    """Test set_downloaded_chapters leaves downloads for chapters outside the known list untouched"""
-    chapter_1 = mock.MagicMock(entity_id="chapter-1")
-    simple_mock_entity_db.chapters.database[manga_request_id] = [chapter_1]
-
-    # A chapter that is downloaded but no longer present in the known chapter list (e.g. a race)
-    simple_mock_entity_db.entity_downloads.add((manga_request_id, "unknown-chapter"))
-
-    simple_mock_entity_db.set_downloaded_chapters(manga_request_id, [])
-
-    assert (manga_request_id, "unknown-chapter") in simple_mock_entity_db.entity_downloads
-    simple_mock_entity_db.save.assert_called_once()
-
-
 # ---- Failure isolation: one failed unit of work must never stop the work after it ----
 
 
@@ -1063,13 +919,14 @@ def test_failed_cover_download_does_not_stop_other_covers(two_series_db):
     assert two_series_db.refresh_failures == {"cover download": 1}
 
 
-def test_failed_chapter_download_does_not_stop_other_chapters(two_series_db):
+def test_failed_chapter_download_does_not_stop_other_chapters(two_series_db, tmp_path):
+    (tmp_path / library.series_folder_name("Series A", "11111111-1111-1111-1111-111111111111")).mkdir()
     two_series_db.get_missing_chapters = mock.MagicMock(
         return_value=[("a", mock.MagicMock(entity_id="c1")), ("b", mock.MagicMock(entity_id="c2"))]
     )
     two_series_db.download_chapter = mock.MagicMock(side_effect=[StopIteration, None])
 
-    two_series_db.download_missing_chapters("storage")
+    two_series_db.download_missing_chapters(str(tmp_path))
 
     assert two_series_db.download_chapter.call_count == 2
     assert two_series_db.refresh_failures == {"chapter download": 1}
@@ -1083,7 +940,6 @@ def test_download_chapter_catches_non_oserror_and_cleans_up(mock_entity_db, mang
     mock_entity_db.download_chapter(manga_request_id, chapter_item, str(tmp_path))
 
     assert mock_entity_db.refresh_failures == {"chapter download": 1}
-    assert (manga_request_id, chapter_item.entity_id) not in mock_entity_db.entity_downloads
     manga_name = next(name for name, id in mock_entity_db.entity_map.items() if id == manga_request_id)
     manga_dir = tmp_path / library.series_folder_name(manga_name, manga_request_id)
     assert list(manga_dir.iterdir()) == []

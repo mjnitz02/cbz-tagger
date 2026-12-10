@@ -71,3 +71,36 @@ def find_series_folder(storage_path: str, entity_id: str) -> str | None:
 def series_folder(storage_path: str, entity_id: str, title: str) -> str:
     """The folder name for a series: the existing one if it has a folder, otherwise a new one built from `title`."""
     return find_series_folder(storage_path, entity_id) or series_folder_name(title, entity_id)
+
+
+_CHAPTER_FILE = re.compile(r" - Chapter (?P<number>\d+(?:\.\d+)?)\.cbz$")
+
+
+def has_tagged_folders(storage_path: str) -> bool:
+    """Whether storage looks like a library: it exists and holds at least one tagged series folder.
+
+    An unmounted volume shows up as a missing or empty folder, which would make every chapter look missing.
+    """
+    if not os.path.isdir(storage_path):
+        return False
+    return any(
+        series_id_from_folder(name) and os.path.isdir(os.path.join(storage_path, name))
+        for name in os.listdir(storage_path)
+    )
+
+
+def chapter_numbers_on_disk(storage_path: str, entity_id: str) -> set[float]:
+    """The chapter numbers of the `- Chapter N.cbz` files in a series' folder.
+
+    `012.5` reads as 12.5, so `001.1` and `1.1` are the same chapter. Volume files and names that do not parse are
+    ignored. A series with no folder has no chapters on disk.
+    """
+    folder = find_series_folder(storage_path, entity_id)
+    if folder is None:
+        return set()
+    numbers = set()
+    for name in os.listdir(os.path.join(storage_path, folder)):
+        match = _CHAPTER_FILE.search(name)
+        if match:
+            numbers.add(float(match.group("number")))
+    return numbers

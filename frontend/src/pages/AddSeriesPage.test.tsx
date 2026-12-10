@@ -95,7 +95,7 @@ describe('AddSeriesPage', () => {
           entity_id: 'manga-1',
           backend: null,
           enable_tracking: true,
-          mark_all_tracked: false,
+          only_new_chapters: false,
         })
         return HttpResponse.json({
           message: "Series 'Test Manga' added successfully",

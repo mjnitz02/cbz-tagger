@@ -5,16 +5,25 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { apiClient } from '@/lib/api-client'
+import type { components } from '@/lib/api-schema'
 
 const BUSY_MESSAGE = 'Scanner is busy. Please wait and try again.'
 
-interface ChapterDownloadsDialogProps {
+type ChapterState = components['schemas']['ChapterSummary']['state']
+
+const STATE_LABELS: Record<ChapterState, string> = {
+  on_disk: 'On disk',
+  skipped: 'Skipped',
+  missing: 'Missing',
+}
+
+interface ChapterSkipDialogProps {
   series: { entity_id: string; name: string } | null
   onOpenChange: (open: boolean) => void
   onStatusMessage: (message: string) => void
 }
 
-function setsAreEqual(a: Set<string>, b: Set<string>): boolean {
+function setsAreEqual(a: Set<number>, b: Set<number>): boolean {
   if (a.size !== b.size) return false
   for (const value of a) {
     if (!b.has(value)) return false
@@ -22,19 +31,20 @@ function setsAreEqual(a: Set<string>, b: Set<string>): boolean {
   return true
 }
 
-function ChapterDownloadsDialog({
+/** Lists a series' chapters as on disk, skipped or missing, and edits which ones are skipped. */
+function ChapterSkipDialog({
   series,
   onOpenChange,
   onStatusMessage,
-}: ChapterDownloadsDialogProps) {
+}: ChapterSkipDialogProps) {
   const entityId = series?.entity_id
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   // User edits, tagged with the seed they started from. A refetch produces a
   // new seed, which discards stale edits without an effect.
   const [edits, setEdits] = useState<{
-    base: Set<string>
-    working: Set<string>
+    base: Set<number>
+    working: Set<number>
   } | null>(null)
 
   const chaptersQuery = useQuery({
@@ -50,18 +60,26 @@ function ChapterDownloadsDialog({
     enabled: !!entityId,
   })
 
+  const chapters = useMemo(
+    () => chaptersQuery.data?.chapters ?? [],
+    [chaptersQuery.data],
+  )
+
   const seed = useMemo(
     () =>
       new Set(
-        (chaptersQuery.data?.chapters ?? [])
-          .filter((c) => c.downloaded)
-          .map((c) => c.entity_id),
+        chapters.filter((c) => c.state === 'skipped').map((c) => c.number),
       ),
-    [chaptersQuery.data],
+    [chapters],
   )
   const working = edits?.base === seed ? edits.working : seed
 
-  function updateWorking(change: (next: Set<string>) => void) {
+  function stateOf(chapter: (typeof chapters)[number]): ChapterState {
+    if (chapter.state === 'on_disk') return 'on_disk'
+    return working.has(chapter.number) ? 'skipped' : 'missing'
+  }
+
+  function updateWorking(change: (next: Set<number>) => void) {
     const next = new Set(working)
     change(next)
     setEdits({ base: seed, working: next })
@@ -73,26 +91,24 @@ function ChapterDownloadsDialog({
     onOpenChange(false)
   }
 
-  const chapters = useMemo(
-    () => chaptersQuery.data?.chapters ?? [],
-    [chaptersQuery.data],
-  )
-
   const filteredChapters = useMemo(() => {
     const term = search.toLowerCase().trim()
     if (term === '') return chapters
     return chapters.filter((c) => c.chapter_number.toLowerCase().includes(term))
   }, [chapters, search])
 
+  const counts = { on_disk: 0, skipped: 0, missing: 0 }
+  for (const chapter of chapters) counts[stateOf(chapter)] += 1
+
   const dirty = !setsAreEqual(working, seed)
 
-  const setDownloads = useMutation({
+  const setSkipped = useMutation({
     mutationFn: async () => {
       const { response } = await apiClient.PUT(
-        '/api/scanner/series/{entity_id}/downloads',
+        '/api/scanner/series/{entity_id}/skipped',
         {
           params: { path: { entity_id: entityId! } },
-          body: { downloaded_chapter_ids: [...working] },
+          body: { skipped: [...working] },
         },
       )
       return response
@@ -102,32 +118,30 @@ function ChapterDownloadsDialog({
         onStatusMessage(BUSY_MESSAGE)
         return
       }
-      onStatusMessage(`Updated downloaded chapters for ${series?.name}`)
+      onStatusMessage(`Updated skipped chapters for ${series?.name}`)
       queryClient.invalidateQueries({ queryKey: ['chapters', entityId] })
       queryClient.invalidateQueries({ queryKey: ['series-state'] })
       close()
     },
   })
 
-  function toggleChapter(chapterId: string) {
+  function toggleChapter(number: number) {
     updateWorking((next) => {
-      if (next.has(chapterId)) {
-        next.delete(chapterId)
+      if (next.has(number)) {
+        next.delete(number)
       } else {
-        next.add(chapterId)
+        next.add(number)
       }
     })
   }
 
-  function selectAllFiltered() {
+  function setFilteredSkipped(skip: boolean) {
     updateWorking((next) => {
-      for (const c of filteredChapters) next.add(c.entity_id)
-    })
-  }
-
-  function clearAllFiltered() {
-    updateWorking((next) => {
-      for (const c of filteredChapters) next.delete(c.entity_id)
+      for (const c of filteredChapters) {
+        if (c.state === 'on_disk') continue
+        if (skip) next.add(c.number)
+        else next.delete(c.number)
+      }
     })
   }
 
@@ -137,11 +151,11 @@ function ChapterDownloadsDialog({
       onOpenChange={(open) => {
         if (!open) close()
       }}
-      title={<>Manage downloads — {series?.name}</>}
+      title={<>Chapters — {series?.name}</>}
       description={
         <>
-          Checked = downloaded (won&apos;t re-download). Unchecked = will be
-          re-downloaded on next refresh.
+          Missing chapters download on the next refresh. Check a chapter to skip
+          it. Chapters on disk are never downloaded again.
         </>
       }
       className="max-w-md"
@@ -157,22 +171,23 @@ function ChapterDownloadsDialog({
           type="button"
           variant="outline"
           size="sm"
-          onClick={selectAllFiltered}
+          onClick={() => setFilteredSkipped(true)}
         >
-          Select all
+          Skip all
         </Button>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          onClick={clearAllFiltered}
+          onClick={() => setFilteredSkipped(false)}
         >
-          Clear all
+          Skip none
         </Button>
       </div>
 
       <p className="mt-2 text-xs text-muted-foreground">
-        {working.size} of {chapters.length} downloaded
+        {counts.on_disk} on disk · {counts.skipped} skipped · {counts.missing}{' '}
+        missing
       </p>
 
       {chaptersQuery.isLoading && (
@@ -185,19 +200,34 @@ function ChapterDownloadsDialog({
       )}
 
       <div className="mt-2 max-h-72 flex-1 overflow-y-auto rounded-md border border-border">
-        {filteredChapters.map((chapter) => (
-          <label
-            key={chapter.entity_id}
-            className="flex cursor-pointer items-center gap-2 border-b border-border px-3 py-2 text-sm last:border-b-0 hover:bg-muted/50"
-          >
-            <input
-              type="checkbox"
-              checked={working.has(chapter.entity_id)}
-              onChange={() => toggleChapter(chapter.entity_id)}
-            />
-            Chapter {chapter.chapter_number}
-          </label>
-        ))}
+        {filteredChapters.map((chapter) => {
+          const state = stateOf(chapter)
+          const onDisk = state === 'on_disk'
+          return (
+            <label
+              key={chapter.number}
+              className={`flex items-center gap-2 border-b border-border px-3 py-2 text-sm last:border-b-0 ${
+                onDisk
+                  ? 'text-muted-foreground'
+                  : 'cursor-pointer hover:bg-muted/50'
+              }`}
+            >
+              <input
+                type="checkbox"
+                aria-label={`Skip chapter ${chapter.chapter_number}`}
+                checked={state === 'skipped'}
+                disabled={onDisk}
+                onChange={() => toggleChapter(chapter.number)}
+              />
+              <span className="flex-1">Chapter {chapter.chapter_number}</span>
+              <span
+                className={`text-xs ${state === 'missing' ? 'text-destructive' : 'text-muted-foreground'}`}
+              >
+                {STATE_LABELS[state]}
+              </span>
+            </label>
+          )
+        })}
         {!chaptersQuery.isLoading && filteredChapters.length === 0 && (
           <p className="px-3 py-2 text-sm text-muted-foreground">
             No chapters found.
@@ -205,9 +235,9 @@ function ChapterDownloadsDialog({
         )}
       </div>
 
-      {setDownloads.isError && (
+      {setSkipped.isError && (
         <p className="mt-2 text-sm text-destructive">
-          Failed to update downloaded chapters.
+          Failed to update skipped chapters.
         </p>
       )}
 
@@ -216,8 +246,8 @@ function ChapterDownloadsDialog({
           <Button variant="outline">Cancel</Button>
         </Dialog.Close>
         <Button
-          disabled={!dirty || setDownloads.isPending}
-          onClick={() => setDownloads.mutate()}
+          disabled={!dirty || setSkipped.isPending}
+          onClick={() => setSkipped.mutate()}
         >
           Save
         </Button>
@@ -226,4 +256,4 @@ function ChapterDownloadsDialog({
   )
 }
 
-export default ChapterDownloadsDialog
+export default ChapterSkipDialog

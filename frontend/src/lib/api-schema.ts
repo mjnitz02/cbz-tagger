@@ -184,7 +184,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/scanner/series/{entity_id}/downloads": {
+    "/api/scanner/series/{entity_id}/skipped": {
         parameters: {
             query?: never;
             header?: never;
@@ -193,10 +193,10 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set Series Downloads
-         * @description Reconcile the downloaded chapters for a series.
+         * Set Series Skipped
+         * @description Set which chapters of a series are skipped. Chapters on disk are never downloaded, skipped or not.
          */
-        put: operations["set_series_downloads_api_scanner_series__entity_id__downloads_put"];
+        put: operations["set_series_skipped_api_scanner_series__entity_id__skipped_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -364,19 +364,22 @@ export interface components {
              */
             enable_tracking: boolean;
             /**
-             * Mark All Tracked
+             * Only New Chapters
              * @default false
              */
-            mark_all_tracked: boolean;
+            only_new_chapters: boolean;
         };
         /** ChapterSummary */
         ChapterSummary: {
-            /** Entity Id */
-            entity_id: string;
+            /** Number */
+            number: number;
             /** Chapter Number */
             chapter_number: string;
-            /** Downloaded */
-            downloaded: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "on_disk" | "skipped" | "missing";
         };
         /** ChaptersResponse */
         ChaptersResponse: {
@@ -397,7 +400,6 @@ export interface components {
             UMASK: string;
             /** Config Path */
             CONFIG_PATH: string;
-            /** Scan Path */
             /** Storage Path */
             STORAGE_PATH: string;
             /** Log Path */
@@ -511,10 +513,10 @@ export interface components {
             /** Entity Id */
             entity_id: string;
         };
-        /** SetDownloadsRequest */
-        SetDownloadsRequest: {
-            /** Downloaded Chapter Ids */
-            downloaded_chapter_ids: string[];
+        /** SetSkippedRequest */
+        SetSkippedRequest: {
+            /** Skipped */
+            skipped: number[];
         };
         /** ValidationError */
         ValidationError: {
@@ -766,7 +768,7 @@ export interface operations {
             };
         };
     };
-    set_series_downloads_api_scanner_series__entity_id__downloads_put: {
+    set_series_skipped_api_scanner_series__entity_id__skipped_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -777,7 +779,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SetDownloadsRequest"];
+                "application/json": components["schemas"]["SetSkippedRequest"];
             };
         };
         responses: {

@@ -6,8 +6,8 @@ SERIES_FOLDER = "Yo Kai Sangokushi Bag of Wisdom {mdx-f2def508-4407-471c-bf2c-86
 
 
 @mock.patch("cbz_tagger.entities.chapter_entity.ChapterEntity.download_file")
-def test_download_cbz_files_with_mark_all_tracked(mock_download_file, integration_scanner, manga_name, manga_id):
-    """This test will add a new entry and mark it as fully downloaded. It will then attempt a refresh
+def test_download_cbz_files_with_only_new_chapters(mock_download_file, integration_scanner, manga_name, manga_id):
+    """This test will add a new entry that skips every chapter listed today. It will then attempt a refresh
     to verify that no files are downloaded or attempted to be downloaded during the refresh."""
 
     def capture_download_file(url, path):
@@ -16,14 +16,16 @@ def test_download_cbz_files_with_mark_all_tracked(mock_download_file, integratio
 
     mock_download_file.side_effect = capture_download_file
 
-    # Assert we can add a "tracked" entity to the database, and we're marking everything as completed
-    integration_scanner.entity_database.add_entity(manga_name, manga_id, track=True, mark_as_tracked=True)
-    assert len(integration_scanner.entity_database.entity_downloads) == 3
+    # Assert we can add a "tracked" entity to the database that only downloads new chapters
+    integration_scanner.entity_database.add_entity(
+        manga_name, manga_id, track=True, only_new_chapters=True, storage_path=integration_scanner.storage_path
+    )
+    assert len(integration_scanner.entity_database.entity_skipped[manga_id]) == 3
     assert integration_scanner.entity_database.entity_map == {
         "Yo Kai Sangokushi Bag of Wisdom": "f2def508-4407-471c-bf2c-86bea3e4e592"
     }
     assert integration_scanner.entity_database.entity_tracked == {"f2def508-4407-471c-bf2c-86bea3e4e592"}
-    assert integration_scanner.entity_database.get_missing_chapters() == []
+    assert integration_scanner.entity_database.get_missing_chapters(integration_scanner.storage_path) == []
 
     # Mock download chapter to check it isn't doing anything
     integration_scanner.entity_database.download_chapter = mock.MagicMock()
@@ -35,8 +37,8 @@ def test_download_cbz_files_with_mark_all_tracked(mock_download_file, integratio
 
 
 @mock.patch("cbz_tagger.entities.chapter_entity.ChapterEntity.download_file")
-def test_download_cbz_files_without_mark_all_tracked(mock_download_file, integration_scanner, manga_name, manga_id):
-    """This test will add a new entry and mark it as not downloaded. It will then attempt a refresh
+def test_download_cbz_files_with_all_chapters(mock_download_file, integration_scanner, manga_name, manga_id):
+    """This test will add a new entry that downloads every chapter. It will then attempt a refresh
     to verify that each chapter is acquired, cleaned, and processed into the correct filename. The
     actual retrieval of any real files is mocked, so no files are actually downloaded."""
 
@@ -46,14 +48,17 @@ def test_download_cbz_files_without_mark_all_tracked(mock_download_file, integra
 
     mock_download_file.side_effect = capture_download_file
 
-    # Assert we can add a "tracked" entity to the database, and we're marking everything as completed
-    integration_scanner.entity_database.add_entity(manga_name, manga_id, track=True)
-    assert len(integration_scanner.entity_database.entity_downloads) == 0
+    # Assert we can add a "tracked" entity to the database, which creates its series folder
+    integration_scanner.entity_database.add_entity(
+        manga_name, manga_id, track=True, storage_path=integration_scanner.storage_path
+    )
+    assert integration_scanner.entity_database.entity_skipped == {}
+    assert os.listdir(integration_scanner.storage_path) == [SERIES_FOLDER]
     assert integration_scanner.entity_database.entity_map == {
         "Yo Kai Sangokushi Bag of Wisdom": "f2def508-4407-471c-bf2c-86bea3e4e592"
     }
     assert integration_scanner.entity_database.entity_tracked == {"f2def508-4407-471c-bf2c-86bea3e4e592"}
-    missing_chapters = len(integration_scanner.entity_database.get_missing_chapters())
+    missing_chapters = len(integration_scanner.entity_database.get_missing_chapters(integration_scanner.storage_path))
     assert missing_chapters == 3
 
     # Mock download chapter so we don't actually download files
@@ -63,8 +68,7 @@ def test_download_cbz_files_without_mark_all_tracked(mock_download_file, integra
     # to the server is mocked above. We will run everything else though against real APIs.
     integration_scanner.entity_database.refresh(integration_scanner.storage_path)
     assert len(os.listdir(os.path.join(integration_scanner.config_path, "images"))) == 1
-    assert len(integration_scanner.entity_database.entity_downloads) == missing_chapters
-    assert len(integration_scanner.entity_database.get_missing_chapters()) == 0
+    assert len(integration_scanner.entity_database.get_missing_chapters(integration_scanner.storage_path)) == 0
     storage_results = [
         os.path.relpath(str(os.path.join(root, name)), integration_scanner.storage_path)
         for root, dirs, files in os.walk(integration_scanner.storage_path)
@@ -73,11 +77,7 @@ def test_download_cbz_files_without_mark_all_tracked(mock_download_file, integra
     assert len(storage_results) == missing_chapters + 1  # +1 for the series.json file
     # Verify the series.json file is correct
     with open(
-        os.path.join(
-            integration_scanner.storage_path,
-            "Yo Kai Sangokushi Bag of Wisdom {mdx-f2def508-4407-471c-bf2c-86bea3e4e592}",
-            "series.json",
-        ),
+        os.path.join(integration_scanner.storage_path, SERIES_FOLDER, "series.json"),
         encoding="utf-8",
     ) as json_file:
         result = json.load(json_file)
@@ -88,7 +88,6 @@ def test_download_cbz_files_without_mark_all_tracked(mock_download_file, integra
     # Test tracking removal
     integration_scanner.entity_database.remove_entity_id_from_tracking(manga_id)
     assert integration_scanner.entity_database.entity_tracked == set()
-    assert integration_scanner.entity_database.entity_downloads == set()
 
     # Test full deletion
     assert len(integration_scanner.entity_database.authors) >= 1

@@ -22,7 +22,6 @@ def mock_entity_db_downloader(mock_entity_db):
     mock_entity_db.build_chapter_metadata = mock.MagicMock()
     mock_entity_db.chapters.download = mock.MagicMock()
     mock_entity_db.build_chapter_cbz = mock.MagicMock()
-    mock_entity_db.entity_downloads = mock.MagicMock()
     mock_entity_db.save = mock.MagicMock()
 
     yield mock_entity_db
@@ -38,8 +37,6 @@ def test_download_chapter_fails_with_page_download_failure(
     mock_entity_db_downloader.build_chapter_metadata.assert_called_once()
     mock_entity_db_downloader.chapters.download.assert_called_once()
     mock_entity_db_downloader.build_chapter_cbz.assert_not_called()
-    mock_entity_db_downloader.entity_downloads.add.assert_not_called()
-    mock_entity_db_downloader.entity_downloads.save.assert_not_called()
 
     manga_name = next(iter(name for name, id in mock_entity_db_downloader.entity_map.items() if id == manga_request_id))
     folder = library.series_folder_name(manga_name, manga_request_id)
@@ -57,8 +54,6 @@ def test_download_chapter_fails_with_missing_cbz_file_failure(
     mock_entity_db_downloader.build_chapter_metadata.assert_called_once()
     mock_entity_db_downloader.chapters.download.assert_called_once()
     mock_entity_db_downloader.build_chapter_cbz.assert_called_once()
-    mock_entity_db_downloader.entity_downloads.add.assert_not_called()
-    mock_entity_db_downloader.entity_downloads.save.assert_not_called()
 
     manga_name = next(iter(name for name, id in mock_entity_db_downloader.entity_map.items() if id == manga_request_id))
     folder = library.series_folder_name(manga_name, manga_request_id)
