@@ -8,7 +8,6 @@ import pytest
 # This prevents cbz_tagger/__init__.py from trying to create directories in /config
 _TEST_TEMP_DIR = tempfile.mkdtemp(prefix="cbz_tagger_test_")
 os.environ.setdefault("CONFIG_PATH", os.path.join(_TEST_TEMP_DIR, "config"))
-os.environ.setdefault("SCAN_PATH", os.path.join(_TEST_TEMP_DIR, "scan"))
 os.environ.setdefault("STORAGE_PATH", os.path.join(_TEST_TEMP_DIR, "storage"))
 os.environ.setdefault("LOG_PATH", os.path.join(_TEST_TEMP_DIR, "config", "logs", "cbz_tagger.log"))
 
@@ -57,25 +56,18 @@ def config_path(integration_path):
 
 
 @pytest.fixture
-def scan_path(integration_path):
-    return os.path.join(integration_path, "scan")
-
-
-@pytest.fixture
 def storage_path(integration_path):
     return os.path.join(integration_path, "storage")
 
 
 @pytest.fixture
-def integration_scanner(config_path, scan_path, storage_path):
+def integration_scanner(config_path, storage_path):
     try:
         os.makedirs(config_path, exist_ok=True)
-        os.makedirs(scan_path, exist_ok=True)
         os.makedirs(storage_path, exist_ok=True)
 
         scanner = FileScanner(
             config_path=config_path,
-            scan_path=scan_path,
             storage_path=storage_path,
         )
 
@@ -83,5 +75,4 @@ def integration_scanner(config_path, scan_path, storage_path):
 
     finally:
         shutil.rmtree(config_path)
-        shutil.rmtree(scan_path)
         shutil.rmtree(storage_path)

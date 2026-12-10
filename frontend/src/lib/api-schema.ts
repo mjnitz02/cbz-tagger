@@ -398,7 +398,6 @@ export interface components {
             /** Config Path */
             CONFIG_PATH: string;
             /** Scan Path */
-            SCAN_PATH: string;
             /** Storage Path */
             STORAGE_PATH: string;
             /** Log Path */

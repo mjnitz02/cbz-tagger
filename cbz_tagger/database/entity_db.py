@@ -13,8 +13,6 @@ from zipfile import ZipFile
 
 from cbz_tagger.common import library
 from cbz_tagger.common.enums import Urls
-from cbz_tagger.common.input import InputEntity
-from cbz_tagger.common.input import console_selector
 from cbz_tagger.common.permissions import make_directory_with_ownership
 from cbz_tagger.common.permissions import set_file_ownership
 from cbz_tagger.common.plugins import Plugins
@@ -164,34 +162,6 @@ class EntityDB:
         state = sorted(state, key=lambda d: str(d["name"]).lower())
         return state
 
-    def check_manga_missing(self, manga_name):
-        return manga_name not in self.keys()
-
-    @staticmethod
-    def search(manga_name: str | None = None):
-        """This is a temporary abstraction to the new class"""
-        return InputEntity.search(manga_name)
-
-    def add(self, manga_name: str | None, update=True, track=False):
-        entity_id, entity_name = self.search(manga_name)
-
-        if track:
-            backend = InputEntity.select_a_chapter_backend()
-            mark_as_tracked = InputEntity.should_mark_all_tracked(manga_name)
-        else:
-            backend = None
-            mark_as_tracked = False
-
-        self.add_entity(
-            entity_name,
-            entity_id,
-            manga_name=manga_name,
-            backend=backend,
-            update=update,
-            track=track,
-            mark_as_tracked=mark_as_tracked,
-        )
-
     def add_entity(
         self, entity_name, entity_id, manga_name=None, backend=None, update=True, track=False, mark_as_tracked=False
     ):
@@ -224,28 +194,6 @@ class EntityDB:
                 logger.info("No chapters marked as downloaded. %s (%s)", entity_name, entity_id)
 
         self.save()
-
-    def remove(self):
-        tracked_ids = list(self.entity_tracked)
-        choices = list(f"{self.entity_names[entity_id]} ({entity_id})" for entity_id in tracked_ids)
-        choice = console_selector(
-            choices, "Select a manga to remove tracking for", "Please select the local and storage name number"
-        )
-
-        # Remove the entity from tracking
-        entity_id_to_remove = tracked_ids[choice - 1]
-        self.remove_entity_id_from_tracking(entity_id_to_remove)
-
-    def delete(self):
-        all_ids = list(self.entity_map.items())
-        choices = list(f"{name} ({entity_id})" for name, entity_id in all_ids)
-        choice = console_selector(
-            choices, "Select a manga to delete", "Please select the local and storage name number"
-        )
-
-        # Remove the entity from tracking
-        entity_name_to_remove, entity_id_to_remove = all_ids[choice - 1]
-        self.delete_entity_id(entity_id_to_remove, entity_name_to_remove)
 
     def remove_entity_id_from_tracking(self, entity_id):
         self.entity_tracked.discard(entity_id)
@@ -303,10 +251,6 @@ class EntityDB:
         for c in to_remove:
             self.entity_downloads.discard((entity_id, c))
         self.save()
-
-    def update_manga_entity_name(self, manga_name):
-        entity_id = self.entity_map.get(manga_name)
-        self.update_manga_entity_id(entity_id)
 
     def update_manga_entity_id_metadata_and_find_updated_ids(
         self, entity_ids: list[str], batch_size: int = 50
@@ -519,13 +463,7 @@ class EntityDB:
         entity_name = " ".join(entity_name.split())
         return entity_name
 
-    def to_entity_name(self, manga_name) -> str | None:
-        entity_id = self.entity_map.get(manga_name)
-        if entity_id is None:
-            return None
-        return self.entity_names.get(entity_id)
-
-    def to_local_image_file(self, manga_name, chapter_number, chapter_is_volume=False) -> str | None:
+    def to_local_image_file(self, manga_name, chapter_number) -> str | None:
         entity_id = self.entity_map.get(manga_name)
         if entity_id is None:
             return None
@@ -537,18 +475,15 @@ class EntityDB:
         max_chapter_number = self.chapters.get_max_chapter_number(entity_id)
         cover_volumes = self.covers.get_sorted_cover_volumes(entity_id)
 
-        if chapter_is_volume:
-            volume = str(int(chapter_number))
-        else:
-            volume_entity = self.volumes[entity_id]
-            if volume_entity is None:
-                return None
-            volume = volume_entity.get_volume(chapter_number, max_chapter_number, cover_volumes)
+        volume_entity = self.volumes[entity_id]
+        if volume_entity is None:
+            return None
+        volume = volume_entity.get_volume(chapter_number, max_chapter_number, cover_volumes)
 
         cover_entity = self.covers.get_cover_for_volume(entity_id, volume, metadata.cover_art_id)
         return cover_entity.local_filename if cover_entity else None
 
-    def to_xml_tree(self, manga_name, chapter_number, chapter_is_volume=False) -> ElementTree.Element:
+    def to_xml_tree(self, manga_name, chapter_number) -> ElementTree.Element:
         entity_id = self.entity_map.get(manga_name)
         if entity_id is None:
             raise ValueError(f"Could not find an entity for {manga_name}")
@@ -578,14 +513,10 @@ class EntityDB:
             if md_entry is not None:
                 ElementTree.SubElement(root, cix_entry).text = f"{md_entry}"
 
-        if chapter_is_volume:
-            volume = str(int(chapter_number))
-            count = volume_entity.last_volume
-        else:
-            volume = volume_entity.get_volume(chapter_number)
-            count = -1
-            if metadata.completed:
-                count = metadata.last_chapter
+        volume = volume_entity.get_volume(chapter_number)
+        count = -1
+        if metadata.completed:
+            count = metadata.last_chapter
 
         assign("Series", metadata.title)
         assign("LocalizedSeries", metadata.alt_title)
@@ -607,8 +538,8 @@ class EntityDB:
         assign("Web", f"https://{Urls.MDX}/title/{entity_id}")
         return root
 
-    def to_xml_string(self, manga_name, chapter_number, chapter_is_volume=False) -> str:
-        root = self.to_xml_tree(manga_name, chapter_number, chapter_is_volume)
+    def to_xml_string(self, manga_name, chapter_number) -> str:
+        root = self.to_xml_tree(manga_name, chapter_number)
         xmlstr = minidom.parseString(ElementTree.tostring(root)).toprettyxml()
         return xmlstr
 
@@ -649,14 +580,6 @@ class EntityDB:
 
         mylar_json = json.dumps(mylar_metadata, indent=4)
         return mylar_json
-
-    def get_comicinfo_and_image(self, manga_name, chapter_number, chapter_is_volume=False):
-        entity_name = self.to_entity_name(manga_name)
-        if entity_name is None:
-            return None, None, None
-        entity_xml = self.to_xml_string(manga_name, chapter_number, chapter_is_volume)
-        entity_image_path = self.to_local_image_file(manga_name, chapter_number, chapter_is_volume)
-        return entity_name, entity_xml, entity_image_path
 
     def get_missing_chapters(self):
         missing_chapters = []

@@ -21,7 +21,6 @@ LABEL org.opencontainers.image.licenses="MIT"
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     CONFIG_PATH="/config" \
-    SCAN_PATH="/scan" \
     STORAGE_PATH="/storage" \
     PORT="8080"
 
@@ -51,7 +50,7 @@ ARG VERSION=""
 ENV CBZ_TAGGER_VERSION=${VERSION}
 
 # Define volume mappings
-VOLUME /config /scan /storage
+VOLUME /config /storage
 
 EXPOSE 8080
 

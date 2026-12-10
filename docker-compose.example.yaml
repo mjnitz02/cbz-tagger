@@ -11,7 +11,7 @@ services:
     restart: unless-stopped
     ports: [8080:8080]
     environment:
-      # Seconds between library scans. Several hours or more is recommended.
+      # Seconds between catalog refreshes. Several hours or more is recommended.
       - TIMER_DELAY=43200
       - LOG_LEVEL=INFO
       # Ownership and mode applied to everything written to /storage. Match
@@ -28,7 +28,5 @@ services:
     volumes:
       # Persistent database, config and logs.
       - /path/to/cbz_tagger/config:/config
-      # Watched for new files to import on each scan.
-      - /path/to/import:/scan
       # Where tagged files are written.
       - /path/to/storage:/storage

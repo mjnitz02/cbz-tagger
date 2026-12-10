@@ -30,7 +30,6 @@ logger = logging.getLogger(__name__)
 env = AppEnv()
 scanner = FileScanner(
     config_path=os.path.abspath(env.CONFIG_PATH),
-    scan_path=os.path.abspath(env.SCAN_PATH),
     storage_path=os.path.abspath(env.STORAGE_PATH),
 )
 
@@ -203,7 +202,6 @@ class EnvConfigResponse(BaseModel):
     DEBUG_MODE: bool
     UMASK: str
     CONFIG_PATH: str
-    SCAN_PATH: str
     STORAGE_PATH: str
     LOG_PATH: str
     TIMER_DELAY: int
@@ -244,7 +242,7 @@ async def run_scanner_operation(operation, *args, **kwargs):
 
 # Scanner operation functions
 def refresh_scanner_operation():
-    """Refresh the scanner by running a full scan."""
+    """Check the catalog for updates and download new chapters."""
     scanner.run()
 
 

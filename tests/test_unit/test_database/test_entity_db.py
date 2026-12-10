@@ -8,7 +8,6 @@ import pytest
 
 from cbz_tagger.common import library
 from cbz_tagger.common.enums import Urls
-from cbz_tagger.common.input import InputEntity
 from cbz_tagger.database.entity_db import EntityDB
 from cbz_tagger.entities.cover_entity import CoverEntity
 from cbz_tagger.entities.metadata_entity import MetadataEntity
@@ -74,11 +73,6 @@ def test_entity_db_can_load_backwards_compatible(mock_entity_db, manga_request_i
     assert len(new_mock_entity_db.entity_tracked) == 0
 
 
-def test_entity_db_to_entity_name(mock_entity_db, manga_name):
-    actual = mock_entity_db.to_entity_name(manga_name)
-    assert "Oshimai" == actual
-
-
 @pytest.mark.parametrize(
     "entity_name,expected",
     [
@@ -98,12 +92,6 @@ def test_entity_db_to_entity_name(mock_entity_db, manga_name):
 def test_entity_db_to_entity_name_cleaning(mock_entity_db, entity_name, expected):
     actual = mock_entity_db.clean_entity_name(entity_name)
     assert expected == actual
-
-
-def test_entity_db_to_entity_with_missing(mock_entity_db):
-    mock_entity_db.entity_names = {"manga_name": "something"}
-    actual = mock_entity_db.to_entity_name("missing")
-    assert actual is None
 
 
 @pytest.mark.parametrize(
@@ -285,30 +273,14 @@ def test_entity_db_to_mylar_json_with_ended(mock_entity_db, manga_request_id, ma
     )
 
 
-@mock.patch("cbz_tagger.common.input.get_input")
-def test_entity_db_search(mock_get_input, simple_mock_entity_db, manga_name, manga_request_id, manga_request_response):
-    _ = simple_mock_entity_db
-    with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
-        mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
-
-        # Simulate user selecting 1 for each input
-        mock_get_input.return_value = 1
-
-        entity_id, entity_name = InputEntity.search(manga_name)
-
-        assert entity_id == manga_request_id
-        assert entity_name == "Oshimai"
-
-
 def test_entity_db_add_new_manga_without_update(
     simple_mock_entity_db, manga_name, manga_request_id, manga_request_response
 ):
     with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
         mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
 
-        simple_mock_entity_db.search = mock.MagicMock(return_value=(manga_request_id, "Oshimai"))
         simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
-        simple_mock_entity_db.add(manga_name, update=False)
+        simple_mock_entity_db.add_entity("Oshimai", manga_request_id, manga_name=manga_name, update=False)
 
         # Assert the entity maps are populated
         assert simple_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
@@ -330,9 +302,8 @@ def test_entity_db_add_new_manga_with_update(
     with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
         mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
 
-        simple_mock_entity_db.search = mock.MagicMock(return_value=(manga_request_id, "Oshimai"))
         simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
-        simple_mock_entity_db.add(manga_name, update=True)
+        simple_mock_entity_db.add_entity("Oshimai", manga_request_id, manga_name=manga_name, update=True)
 
         # Assert the entity maps are populated
         assert simple_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
@@ -341,11 +312,7 @@ def test_entity_db_add_new_manga_with_update(
         simple_mock_entity_db.update_manga_entity_id.assert_called_once_with(manga_request_id)
 
 
-@mock.patch("cbz_tagger.common.input.get_raw_input")
-@mock.patch("cbz_tagger.common.input.get_input")
 def test_entity_db_add_new_manga_with_tracking_and_mark_all_downloaded(
-    mock_get_input,
-    mock_get_raw_input,
     simple_mock_entity_db,
     mock_chapter_db,
     manga_name,
@@ -355,14 +322,11 @@ def test_entity_db_add_new_manga_with_tracking_and_mark_all_downloaded(
     with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
         mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
 
-        mock_get_input.return_value = 0
-        # Simulate user selecting 1 for each input
-        mock_get_raw_input.return_value = "y"
-
-        simple_mock_entity_db.search = mock.MagicMock(return_value=(manga_request_id, "Oshimai"))
         simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
         simple_mock_entity_db.chapters = mock_chapter_db
-        simple_mock_entity_db.add(manga_name, track=True)
+        simple_mock_entity_db.add_entity(
+            "Oshimai", manga_request_id, manga_name=manga_name, track=True, mark_as_tracked=True
+        )
 
         # Assert the entity maps are populated
         assert simple_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
@@ -376,11 +340,7 @@ def test_entity_db_add_new_manga_with_tracking_and_mark_all_downloaded(
         }
 
 
-@mock.patch("cbz_tagger.common.input.get_raw_input")
-@mock.patch("cbz_tagger.common.input.get_input")
 def test_entity_db_add_new_manga_with_tracking(
-    mock_get_input,
-    mock_get_raw_input,
     simple_mock_entity_db,
     mock_chapter_db,
     manga_name,
@@ -390,93 +350,14 @@ def test_entity_db_add_new_manga_with_tracking(
     with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
         mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
 
-        mock_get_input.return_value = 0
-        # Simulate user selecting 1 for each input
-        mock_get_raw_input.return_value = 0
-
-        simple_mock_entity_db.search = mock.MagicMock(return_value=(manga_request_id, "Oshimai"))
         simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
         simple_mock_entity_db.chapters = mock_chapter_db
-        simple_mock_entity_db.add(manga_name, track=True)
+        simple_mock_entity_db.add_entity("Oshimai", manga_request_id, manga_name=manga_name, track=True)
 
         # Assert the entity maps are populated
         assert simple_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
         assert simple_mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
         assert simple_mock_entity_db.entity_tracked == {"831b12b8-2d0e-4397-8719-1efee4c32f40"}
-        assert simple_mock_entity_db.entity_downloads == set()
-
-
-@mock.patch("cbz_tagger.common.input.get_raw_input")
-@mock.patch("cbz_tagger.common.input.get_input")
-def test_entity_db_remove_manga_from_tracking(
-    mock_get_input,
-    mock_get_raw_input,
-    simple_mock_entity_db,
-    mock_chapter_db,
-    manga_name,
-    manga_request_id,
-    manga_request_response,
-):
-    with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
-        mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
-
-        mock_get_input.return_value = 0
-        # Simulate user selecting 1 for each input
-        mock_get_raw_input.return_value = 0
-
-        simple_mock_entity_db.search = mock.MagicMock(return_value=(manga_request_id, "Oshimai"))
-        simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
-        simple_mock_entity_db.chapters = mock_chapter_db
-        simple_mock_entity_db.add(manga_name, track=True)
-        assert simple_mock_entity_db.entity_tracked == {"831b12b8-2d0e-4397-8719-1efee4c32f40"}
-        assert simple_mock_entity_db.entity_downloads == set()
-        simple_mock_entity_db.entity_downloads.add(
-            ("831b12b8-2d0e-4397-8719-1efee4c32f40", "01c86808-46fb-4108-aa5d-4e87aee8b2f1")
-        )
-
-        mock_get_input.return_value = 1
-        simple_mock_entity_db.remove()
-
-        # Assert the entity maps are populated
-        assert simple_mock_entity_db.entity_tracked == set()
-        assert simple_mock_entity_db.entity_downloads == set()
-
-
-@mock.patch("cbz_tagger.common.input.get_raw_input")
-@mock.patch("cbz_tagger.common.input.get_input")
-def test_entity_db_delete_manga(
-    mock_get_input,
-    mock_get_raw_input,
-    simple_mock_entity_db,
-    mock_chapter_db,
-    manga_name,
-    manga_request_id,
-    manga_request_response,
-):
-    with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
-        mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
-
-        mock_get_input.return_value = 0
-        # Simulate user selecting 0 for each input
-        mock_get_raw_input.return_value = 0
-
-        simple_mock_entity_db.search = mock.MagicMock(return_value=(manga_request_id, "Oshimai"))
-        simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
-        simple_mock_entity_db.chapters = mock_chapter_db
-        simple_mock_entity_db.add(manga_name, track=True)
-        assert simple_mock_entity_db.entity_tracked == {"831b12b8-2d0e-4397-8719-1efee4c32f40"}
-        assert simple_mock_entity_db.entity_downloads == set()
-        simple_mock_entity_db.entity_downloads.add(
-            ("831b12b8-2d0e-4397-8719-1efee4c32f40", "01c86808-46fb-4108-aa5d-4e87aee8b2f1")
-        )
-
-        mock_get_input.return_value = 1
-        simple_mock_entity_db.delete()
-
-        # Assert the entity maps are populated
-        assert simple_mock_entity_db.entity_map == {}
-        assert simple_mock_entity_db.entity_names == {}
-        assert simple_mock_entity_db.entity_tracked == set()
         assert simple_mock_entity_db.entity_downloads == set()
 
 
@@ -613,14 +494,6 @@ def test_entity_db_delete_entity_id_missing_from_some_databases(simple_mock_enti
     simple_mock_entity_db.save.assert_called()
 
 
-def test_entity_db_update_calls_update_manga_entity_id_from_update_name(
-    mock_entity_db_with_mock_updates, manga_name, manga_request_id
-):
-    mock_entity_db_with_mock_updates.update_manga_entity_id = mock.MagicMock()
-    mock_entity_db_with_mock_updates.update_manga_entity_name(manga_name)
-    mock_entity_db_with_mock_updates.update_manga_entity_id.assert_called_once_with(manga_request_id)
-
-
 def test_entity_db_update_calls_metadata_and_chapter_on_request(mock_entity_db_with_mock_updates, manga_request_id):
     mock_entity_db_with_mock_updates.update_manga_entity_id(manga_request_id, update_metadata=True)
 
@@ -700,7 +573,7 @@ def test_entity_db_refresh_calls_all_entities(mock_entity_db_with_mock_updates, 
 
 def test_entity_db_update_does_nothing_with_unknown():
     entity_db = EntityDB("mock")
-    entity_db.update_manga_entity_name("unknown")
+    entity_db.update_manga_entity_id(None)
     assert entity_db.entity_map == {}
     assert entity_db.entity_names == {}
     assert len(entity_db.authors) == 0

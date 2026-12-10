@@ -21,7 +21,6 @@ class AppEnv:
     PORT: int = int(os.getenv("PORT", 8000))
     UMASK: str = os.getenv("UMASK", "022")
     CONFIG_PATH: str = str(os.getenv("CONFIG_PATH", "/config"))
-    SCAN_PATH: str = str(os.getenv("SCAN_PATH", "/scan"))
     STORAGE_PATH: str = str(os.getenv("STORAGE_PATH", "/storage"))
     LOG_PATH: str = str(
         os.getenv("LOG_PATH", os.path.join(os.getenv("CONFIG_PATH", "/config"), "logs", "cbz_tagger.log"))
@@ -54,7 +53,6 @@ class AppEnv:
             "DEBUG_MODE": self.DEBUG_MODE,
             "UMASK": self.UMASK,
             "CONFIG_PATH": self.CONFIG_PATH,
-            "SCAN_PATH": self.SCAN_PATH,
             "STORAGE_PATH": self.STORAGE_PATH,
             "LOG_PATH": self.LOG_PATH,
             "TIMER_DELAY": self.TIMER_DELAY,

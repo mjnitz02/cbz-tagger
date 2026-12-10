@@ -19,7 +19,6 @@ def main():
 
     logger.info("Starting CBZ Tagger API server...")
     logger.info("Config path: %s", env.CONFIG_PATH)
-    logger.info("Scan path: %s", env.SCAN_PATH)
     logger.info("Storage path: %s", env.STORAGE_PATH)
     logger.info("Port: %s", env.PORT)
 
