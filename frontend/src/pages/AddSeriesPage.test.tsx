@@ -23,7 +23,7 @@ const SEARCH_RESULTS = [
     title: 'Test Manga',
     alt_title: 'Alt Manga',
     all_titles: ['Test Manga', 'Alt Manga'],
-    created_at_year: 2020,
+    year: 2020,
     age_rating: 'safe',
     display_name: 'Test Manga (Alt Manga) - 2020 - safe',
   },

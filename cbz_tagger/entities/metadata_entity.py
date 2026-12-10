@@ -96,7 +96,16 @@ class MetadataEntity(BaseEntity):
 
     @property
     def created_at(self) -> datetime:
+        """When the metadata entry was created, not when the series was published: see `year`."""
         return datetime.strptime(self.attributes["createdAt"].split("+")[0], "%Y-%m-%dT%H:%M:%S")
+
+    @property
+    def year(self) -> int:
+        """The publication year, or the year the entry was created when the metadata has none."""
+        year = self.attributes.get("year")
+        if year:
+            return int(year)
+        return self.created_at.year
 
     @property
     def language(self) -> str:

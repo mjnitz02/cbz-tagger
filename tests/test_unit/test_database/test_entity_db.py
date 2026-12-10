@@ -219,6 +219,16 @@ def test_entity_db_to_xml_str_chapter_1_with_ended_and_last_chapter(
     assert mock_chapter_1_xml_with_count_3 == actual
 
 
+def test_entity_db_year_is_publication_year_not_created_at(mock_entity_db, manga_request_id, manga_name):
+    # The entry was created on the site in 2020; a different publication year must win in both files
+    mock_entity_db.metadata.database[manga_request_id].content["attributes"]["year"] = 2017
+    xml = mock_entity_db.to_xml_string(manga_name, "1")
+    assert "<Year>2017</Year>" in xml
+    assert "<Month>" not in xml
+    assert "<Day>" not in xml
+    assert '"year": 2017,' in mock_entity_db.to_mylar_series_json(manga_name)
+
+
 def test_entity_db_to_mylar_json_with_continuing(mock_entity_db, manga_name):
     actual = mock_entity_db.to_mylar_series_json(manga_name)
     assert actual == (

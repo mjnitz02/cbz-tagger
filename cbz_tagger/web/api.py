@@ -123,7 +123,7 @@ class SeriesSearchResult(BaseModel):
     title: str
     alt_title: str | None
     all_titles: list[str]
-    created_at_year: int
+    year: int
     age_rating: str
     display_name: str  # Formatted for display in UI
 
@@ -409,9 +409,9 @@ async def search_series(title: str):
             title=manga.title or "",
             alt_title=manga.alt_title,
             all_titles=manga.all_titles,
-            created_at_year=manga.created_at.year,
+            year=manga.year,
             age_rating=manga.age_rating,
-            display_name=f"{manga.title} ({manga.alt_title}) - {manga.created_at.year} - {manga.age_rating}",
+            display_name=f"{manga.title} ({manga.alt_title}) - {manga.year} - {manga.age_rating}",
         )
         results.append(result)
 
