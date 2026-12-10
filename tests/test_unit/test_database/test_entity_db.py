@@ -934,8 +934,8 @@ def test_update_manga_entity_id_metadata_and_find_updated_ids_with_multiple_enti
     simple_mock_entity_db.chapters = mock_chapters
     # Entity3 and entity4 have chapter plugins
     simple_mock_entity_db.entity_chapter_plugin = {
-        entity_id3: {"plugin_type": "cmk", "plugin_id": entity_id3},
-        entity_id4: {"plugin_type": "cmk", "plugin_id": entity_id4},
+        entity_id3: {"plugin_type": "wbc", "plugin_id": entity_id3},
+        entity_id4: {"plugin_type": "wbc", "plugin_id": entity_id4},
     }
     simple_mock_entity_db.entity_names = {
         entity_id1: "Entity 1",
@@ -957,8 +957,8 @@ def test_update_manga_entity_id_metadata_and_find_updated_ids_with_multiple_enti
     # Verify the specific calls
     expected_calls = [
         mock.call(entity_id2),  # metadata changed
-        mock.call(entity_id3, plugin_type="cmk", plugin_id=entity_id3),  # plugin
-        mock.call(entity_id4, plugin_type="cmk", plugin_id=entity_id4),  # plugin
+        mock.call(entity_id3, plugin_type="wbc", plugin_id=entity_id3),  # plugin
+        mock.call(entity_id4, plugin_type="wbc", plugin_id=entity_id4),  # plugin
     ]
     mock_chapters.update.assert_has_calls(expected_calls, any_order=False)
 

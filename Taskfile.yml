@@ -16,7 +16,7 @@ vars:
   YAML_PATHS: .github cbz_tagger tests docker-compose.example.yaml .pre-commit-config.yaml Taskfile.yml
   PYTEST_FLAGS: -W ignore::DeprecationWarning
   # Local data root for `dev` and `run`, the same layout the container mounts.
-  LOCAL_DATA: '{{.HOME}}/Downloads/cbz_tagger'
+  LOCAL_DATA: '{{.HOME}}/workspaces/cbz-tagger-test'
 
 tasks:
   default:

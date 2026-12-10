@@ -11,10 +11,10 @@
             "env": {
                 "TIMER_DELAY": "180",
                 "LOG_LEVEL": "INFO",
-                "CONFIG_PATH": "${env:HOME}/Downloads/cbz_tagger/config",
-                "LOG_PATH": "${env:HOME}/Downloads/cbz_tagger/config/logs/cbz_tagger.log",
-                "SCAN_PATH": "${env:HOME}/Downloads/cbz_tagger/scan",
-                "STORAGE_PATH": "${env:HOME}/Downloads/cbz_tagger/storage"
+                "CONFIG_PATH": "${env:HOME}/workspaces/cbz-tagger-test/config",
+                "LOG_PATH": "${env:HOME}/workspaces/cbz-tagger-test/config/logs/cbz_tagger.log",
+                "SCAN_PATH": "${env:HOME}/workspaces/cbz-tagger-test/scan",
+                "STORAGE_PATH": "${env:HOME}/workspaces/cbz-tagger-test/storage"
             }
         }
         ,
@@ -27,9 +27,9 @@
             "env": {
                 "LOG_LEVEL": "INFO",
                 "TIMER_DELAY": "180",
-                "CONFIG_PATH": "${env:HOME}/Downloads/cbz_tagger/config",
-                "SCAN_PATH": "${env:HOME}/Downloads/cbz_tagger/scan",
-                "STORAGE_PATH": "${env:HOME}/Downloads/cbz_tagger/storage"
+                "CONFIG_PATH": "${env:HOME}/workspaces/cbz-tagger-test/config",
+                "SCAN_PATH": "${env:HOME}/workspaces/cbz-tagger-test/scan",
+                "STORAGE_PATH": "${env:HOME}/workspaces/cbz-tagger-test/storage"
             }
         }
     ]
