@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.13.*"
 
 [[package]]
@@ -47,7 +47,7 @@ wheels = [
 
 [[package]]
 name = "cbz-tagger"
-version = "5.3.0"
+version = "5.4.0"
 source = { virtual = "." }
 dependencies = [
     { name = "beautifulsoup4" },
