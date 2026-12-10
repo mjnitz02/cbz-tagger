@@ -27,10 +27,10 @@ CBZ Tagger matches each series against a public metadata database and rewrites t
 - **Series metadata**, including publication status, is also written as a Mylar-style `series.json`, which Komga
   and other tools can read.
 - **Metadata refresh**: series in your catalog are re-checked on a schedule, so status changes, new volume
-  information and new covers carry through to files you have already imported.
+  information and new covers carry through to your library.
 
 CBZ Tagger ships with a web UI (React, served by the same container on port `8080`) for browsing your catalog,
-adding series, and managing configuration. A command line interface is also available for scripted or one-off use.
+adding series, and managing configuration.
 
 ### Scope
 
@@ -45,10 +45,8 @@ the code base and keep the tool functional and reliable!**
 
 CBZ tagger is best run as a docker image. It is published to the
 [GitHub Container Registry](https://github.com/mjnitz02/cbz-tagger/pkgs/container/cbz-tagger) and can be installed
-with `docker pull ghcr.io/mjnitz02/cbz-tagger:latest`. CBZ Tagger can be run locally through
-python by executing `python cbz-tagger/run.py` and specifying the environment variables defined below. If no variables
-are specified everything will be run in the root directory of the project. Because CBZ Tagger is designed to run
-continuously 24/7, it is recommended to run it as a docker container on some sort of always on infrastructure (e.g. a
+with `docker pull ghcr.io/mjnitz02/cbz-tagger:latest`. To run it locally without docker, see `task dev`. Because CBZ
+Tagger is designed to run continuously 24/7, it is recommended to run it as a docker container on some sort of always on infrastructure (e.g. a
 home server). CBZ Tagger is developed and tested primarily using Unraid, but should work on any docker compatible
 system.
 
@@ -85,7 +83,6 @@ services:
       - UMASK=002
     volumes:
       - /path/to/cbz_tagger/config:/config
-      - /path/to/import:/scan
       - /path/to/storage:/storage
     ports:
       - 8080:8080
@@ -102,7 +99,6 @@ docker run -d \
   -e PGID=1000 \
   -e UMASK=002 \
   -v /path/to/cbz_tagger/config:/config \
-  -v /path/to/import:/scan \
   -v /path/to/storage:/storage \
   ghcr.io/mjnitz02/cbz-tagger:latest
 ```
@@ -118,8 +114,7 @@ https://raw.githubusercontent.com/mjnitz02/cbz-tagger/main/unraid-template.xml
 ```
 
 The template pre-fills the ports, paths and environment variables described below, defaulting `PUID`/`PGID` to
-Unraid's `nobody`/`users` (99/100). Point **Scan** and **Storage** at the shares you use for imports and your
-tagged library.
+Unraid's `nobody`/`users` (99/100). Point **Storage** at the share for your tagged library.
 
 ## Parameters
 
@@ -130,14 +125,13 @@ inside the container to be accessible from the host's IP on port `8080` outside 
 |       Parameter       | Function                                                                                                    |
 |:---------------------:|-------------------------------------------------------------------------------------------------------------|
 |    `-p 8080:8080`     | WebUI                                                                                                       |
-| `-e TIMER_DELAY=43200` | The default number of seconds to wait between scans.<br/>It is recommended to set this to at least several hours. |
+| `-e TIMER_DELAY=43200` | The default number of seconds to wait between catalog refreshes.<br/>It is recommended to set this to at least several hours. |
 |  `-e PROXY_URL=None`  | Specify the URL of the http proxy.<br/>All requests will be redirected, proxy must be available if defined.      |
 |    `-e PUID=1000`     | for UserID - see below for explanation                                                                      |
 |    `-e PGID=1000`     | for GroupID - see below for explanation                                                                     |
 |    `-e UMASK=002`     | File mode creation mask for everything written to `/storage`.<br/>`002` gives directories `775` and files `664`; `022` gives `755`/`644`. |
 |    `-e TZ=Etc/UTC`    | specify a timezone to use, see this [list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List). |
 |     `-v /config`      | Persistent config files                                                                                     |
-|      `-v /scan`       | Path to scan for new files that will be imported on scan.                                                   |
 |     `-v /storage`     | Path to store all processed files.                                                                          |
 
 ### User / Group Identifiers
@@ -159,7 +153,7 @@ container's own database and cover cache and is left owned by whoever the contai
 >[!NOTE]
 >Before v5.2.0 `UMASK` was read but never applied, so directories were always created `755` regardless of what you
 >set, and ownership was only applied to directories at the moment they were created. Existing folders are now
->re-checked as the library is processed, so a library with wrong permissions will heal itself over subsequent scans
+>re-checked as the library is processed, so a library with wrong permissions will heal itself over subsequent refreshes
 >rather than needing a manual `chown -R`.
 
 ## Development and Contributions

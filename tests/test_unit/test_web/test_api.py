@@ -553,7 +553,6 @@ class TestAPIEndpoints:
             "DEBUG_MODE": False,
             "UMASK": "022",
             "CONFIG_PATH": "/config",
-            "SCAN_PATH": "/scan",
             "STORAGE_PATH": "/storage",
             "LOG_PATH": "/config/logs/cbz_tagger.log",
             "TIMER_DELAY": 6000,

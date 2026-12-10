@@ -5,12 +5,8 @@ from unittest import mock
 SERIES_FOLDER = "Yo Kai Sangokushi Bag of Wisdom {mdx-f2def508-4407-471c-bf2c-86bea3e4e592}"
 
 
-@mock.patch("cbz_tagger.common.input.get_input")
-@mock.patch("cbz_tagger.common.input.get_raw_input")
 @mock.patch("cbz_tagger.entities.chapter_entity.ChapterEntity.download_file")
-def test_download_cbz_files_with_mark_all_tracked(
-    mock_download_file, mock_get_raw_input, mock_get_input, integration_scanner, manga_name, capture_input_fixture
-):
+def test_download_cbz_files_with_mark_all_tracked(mock_download_file, integration_scanner, manga_name, manga_id):
     """This test will add a new entry and mark it as fully downloaded. It will then attempt a refresh
     to verify that no files are downloaded or attempted to be downloaded during the refresh."""
 
@@ -18,12 +14,10 @@ def test_download_cbz_files_with_mark_all_tracked(
         _ = url, path
         assert True
 
-    mock_get_input.side_effect = capture_input_fixture(manga_name, mark_all_chapters=True)
-    mock_get_raw_input.side_effect = capture_input_fixture(manga_name, mark_all_chapters=True)
     mock_download_file.side_effect = capture_download_file
 
     # Assert we can add a "tracked" entity to the database, and we're marking everything as completed
-    integration_scanner.entity_database.add(None, track=True)
+    integration_scanner.entity_database.add_entity(manga_name, manga_id, track=True, mark_as_tracked=True)
     assert len(integration_scanner.entity_database.entity_downloads) == 3
     assert integration_scanner.entity_database.entity_map == {
         "Yo Kai Sangokushi Bag of Wisdom": "f2def508-4407-471c-bf2c-86bea3e4e592"
@@ -38,15 +32,10 @@ def test_download_cbz_files_with_mark_all_tracked(
     integration_scanner.entity_database.refresh(integration_scanner.storage_path)
     integration_scanner.entity_database.download_chapter.assert_not_called()
     assert len(os.listdir(os.path.join(integration_scanner.config_path, "images"))) == 1
-    assert len(os.listdir(integration_scanner.scan_path)) == 0
 
 
-@mock.patch("cbz_tagger.common.input.get_input")
-@mock.patch("cbz_tagger.common.input.get_raw_input")
 @mock.patch("cbz_tagger.entities.chapter_entity.ChapterEntity.download_file")
-def test_download_cbz_files_without_mark_all_tracked(
-    mock_download_file, mock_get_raw_input, mock_get_input, integration_scanner, manga_name, capture_input_fixture
-):
+def test_download_cbz_files_without_mark_all_tracked(mock_download_file, integration_scanner, manga_name, manga_id):
     """This test will add a new entry and mark it as not downloaded. It will then attempt a refresh
     to verify that each chapter is acquired, cleaned, and processed into the correct filename. The
     actual retrieval of any real files is mocked, so no files are actually downloaded."""
@@ -55,12 +44,10 @@ def test_download_cbz_files_without_mark_all_tracked(
         _ = url, path
         assert True
 
-    mock_get_input.side_effect = capture_input_fixture(manga_name)
-    mock_get_raw_input.side_effect = capture_input_fixture(manga_name)
     mock_download_file.side_effect = capture_download_file
 
     # Assert we can add a "tracked" entity to the database, and we're marking everything as completed
-    integration_scanner.entity_database.add(None, track=True)
+    integration_scanner.entity_database.add_entity(manga_name, manga_id, track=True)
     assert len(integration_scanner.entity_database.entity_downloads) == 0
     assert integration_scanner.entity_database.entity_map == {
         "Yo Kai Sangokushi Bag of Wisdom": "f2def508-4407-471c-bf2c-86bea3e4e592"
@@ -76,7 +63,6 @@ def test_download_cbz_files_without_mark_all_tracked(
     # to the server is mocked above. We will run everything else though against real APIs.
     integration_scanner.entity_database.refresh(integration_scanner.storage_path)
     assert len(os.listdir(os.path.join(integration_scanner.config_path, "images"))) == 1
-    assert len(os.listdir(integration_scanner.scan_path)) == 0
     assert len(integration_scanner.entity_database.entity_downloads) == missing_chapters
     assert len(integration_scanner.entity_database.get_missing_chapters()) == 0
     storage_results = [
@@ -100,7 +86,7 @@ def test_download_cbz_files_without_mark_all_tracked(
     assert result["metadata"]["status"] == "Continuing"
 
     # Test tracking removal
-    integration_scanner.entity_database.remove()
+    integration_scanner.entity_database.remove_entity_id_from_tracking(manga_id)
     assert integration_scanner.entity_database.entity_tracked == set()
     assert integration_scanner.entity_database.entity_downloads == set()
 
@@ -110,7 +96,7 @@ def test_download_cbz_files_without_mark_all_tracked(
     assert len(integration_scanner.entity_database.covers) >= 1
     assert len(integration_scanner.entity_database.metadata) >= 1
     assert len(integration_scanner.entity_database.volumes) >= 1
-    integration_scanner.entity_database.delete()
+    integration_scanner.entity_database.delete_entity_id(manga_id, "Yo Kai Sangokushi Bag of Wisdom")
     assert len(integration_scanner.entity_database.authors) >= 1
     assert len(integration_scanner.entity_database.chapters) == 0
     assert len(integration_scanner.entity_database.covers) == 0

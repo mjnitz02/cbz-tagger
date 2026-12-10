@@ -22,8 +22,8 @@
     It writes ComicInfo.xml (ComicRack) metadata from public metadata sources,
     embeds cover images, and lays the library out for readers such as
     Komga.&#13;&#13;
-    Files placed in the /scan directory are imported, tagged and moved into
-    /storage on a recurring timer. A web UI on port 8080 is used to browse your
+    Series in your catalog are re-checked on a recurring timer and their files
+    in /storage kept up to date. A web UI on port 8080 is used to browse your
     catalog, add series, and manage configuration.&#13;&#13;
     Set PUID and PGID to the user that owns your share directories, otherwise the
     files CBZ Tagger writes may not be readable by your other containers.
@@ -48,16 +48,12 @@
           Description="Persistent storage for the series database, settings and logs."
           Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/cbz-tagger</Config>
 
-  <Config Name="Scan" Target="/scan" Default="" Mode="rw"
-          Description="Directory watched for new CBZ files to import. Files are moved out into /storage once processed."
-          Type="Path" Display="always" Required="true" Mask="false"></Config>
-
   <Config Name="Storage" Target="/storage" Default="" Mode="rw"
           Description="Directory where tagged files are written. Point your comic reader at this."
           Type="Path" Display="always" Required="true" Mask="false"></Config>
 
   <Config Name="Timer Delay" Target="TIMER_DELAY" Default="43200" Mode=""
-          Description="Seconds to wait between scans. Several hours or more is recommended; 43200 is 12 hours."
+          Description="Seconds to wait between catalog refreshes. Several hours or more is recommended; 43200 is 12 hours."
           Type="Variable" Display="always" Required="true" Mask="false">43200</Config>
 
   <Config Name="PUID" Target="PUID" Default="99" Mode=""

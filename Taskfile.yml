@@ -202,7 +202,6 @@ tasks:
         -e TIMER_DELAY=600
         -e LOG_LEVEL=INFO
         -v {{.LOCAL_DATA}}/config:/config
-        -v {{.LOCAL_DATA}}/scan:/scan
         -v {{.LOCAL_DATA}}/storage:/storage
         cbz-tagger
 
@@ -221,10 +220,9 @@ tasks:
       DEBUG_MODE: 'true'
       TIMER_DELAY: '180'
       CONFIG_PATH: '{{.LOCAL_DATA}}/config'
-      SCAN_PATH: '{{.LOCAL_DATA}}/scan'
       STORAGE_PATH: '{{.LOCAL_DATA}}/storage'
     cmds:
-      - mkdir -p "$CONFIG_PATH" "$SCAN_PATH" "$STORAGE_PATH"
+      - mkdir -p "$CONFIG_PATH" "$STORAGE_PATH"
       - uv run python -m cbz_tagger.web.server
 
   _dev-frontend:
@@ -232,18 +230,6 @@ tasks:
     dir: frontend
     cmds:
       - npm run dev
-
-  run:
-    desc: Run the standalone tagger script locally
-    env:
-      LOG_LEVEL: INFO
-      TIMER_DELAY: '600'
-      CONFIG_PATH: '{{.LOCAL_DATA}}/config'
-      SCAN_PATH: '{{.LOCAL_DATA}}/scan'
-      STORAGE_PATH: '{{.LOCAL_DATA}}/storage'
-    cmds:
-      - mkdir -p "$CONFIG_PATH" "$SCAN_PATH" "$STORAGE_PATH"
-      - uv run python run.py
 
   # ---- Dependencies ----
 
