@@ -28,7 +28,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import ChapterDownloadsDialog from '@/components/ChapterDownloadsDialog'
+import ChapterSkipDialog from '@/components/ChapterSkipDialog'
 import ConfigDialog from '@/components/ConfigDialog'
 import { apiClient } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
@@ -557,7 +557,7 @@ function SeriesPage() {
                             onSelect={() => setManageTarget(row)}
                           >
                             <Download className="size-4" />
-                            Manage downloads
+                            Manage chapters
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
@@ -673,7 +673,7 @@ function SeriesPage() {
         </AlertDialog.Portal>
       </AlertDialog.Root>
 
-      <ChapterDownloadsDialog
+      <ChapterSkipDialog
         series={manageTarget}
         onOpenChange={(open) => {
           if (!open) setManageTarget(null)

@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/select'
 import { apiClient } from '@/lib/api-client'
 
-type TrackingMode = 'Yes' | 'No' | 'Disable Tracking'
+type TrackingMode = 'All chapters' | 'Only new chapters' | 'Disable Tracking'
 
 const BUSY_MESSAGE = 'Scanner is busy. Please wait and try again.'
 
@@ -24,7 +24,7 @@ function AddSeriesPage() {
   const [selectedTitleName, setSelectedTitleName] = useState<string>()
   const [backendChoice, setBackendChoice] = useState<string>()
   const [backendId, setBackendId] = useState('')
-  const [trackingMode, setTrackingMode] = useState<TrackingMode>('No')
+  const [trackingMode, setTrackingMode] = useState<TrackingMode>('All chapters')
   const [statusMessage, setStatusMessage] = useState<string>()
 
   const pluginsQuery = useQuery({
@@ -77,7 +77,7 @@ function AddSeriesPage() {
           entity_id: selectedResult!.entity_id,
           backend,
           enable_tracking: trackingMode !== 'Disable Tracking',
-          mark_all_tracked: trackingMode === 'Yes',
+          only_new_chapters: trackingMode === 'Only new chapters',
         },
       })
       return response
@@ -93,7 +93,7 @@ function AddSeriesPage() {
       setSelectedTitleName(undefined)
       setBackendChoice(undefined)
       setBackendId('')
-      setTrackingMode('No')
+      setTrackingMode('All chapters')
       queryClient.invalidateQueries({ queryKey: ['series'] })
     },
   })
@@ -212,13 +212,15 @@ function AddSeriesPage() {
       )}
 
       <div className="flex flex-col gap-1.5">
-        <Label>Mark all chapters as tracked?</Label>
+        <Label>Which chapters should download?</Label>
         <RadioGroup
           className="flex flex-row gap-4"
           value={trackingMode}
           onValueChange={(value) => setTrackingMode(value as TrackingMode)}
         >
-          {(['Yes', 'No', 'Disable Tracking'] as const).map((mode) => (
+          {(
+            ['All chapters', 'Only new chapters', 'Disable Tracking'] as const
+          ).map((mode) => (
             <div key={mode} className="flex items-center gap-2">
               <RadioGroupItem value={mode} id={`tracking-${mode}`} />
               <Label htmlFor={`tracking-${mode}`}>{mode}</Label>

@@ -23,7 +23,7 @@ def check_entity_download_links(entity, entity_link_count):
     [
         ("MDX", "f2def508-4407-471c-bf2c-86bea3e4e592", "mdx", "", 14, 4, 1),
         ("WBC", "example_manga", "wbc", "01J76XY9B20J1KHJ1FWVZ8N1PK", 5, 21, 20),
-        ("MFI", "example_manga", "mfi", "ywy40", 3, 10, 5),
+        # ("MFI", "example_manga", "mfi", "ywy40", 3, 10, 5),  # Currently disabled due to flaky API responses
     ],
 )
 def test_chapter_plugins_api_connection_test(

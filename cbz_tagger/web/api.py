@@ -4,6 +4,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI
 from fastapi import HTTPException
@@ -114,7 +115,7 @@ class AddSeriesRequest(BaseModel):
     entity_id: str
     backend: dict[str, str] | None = None
     enable_tracking: bool = True
-    mark_all_tracked: bool = False
+    only_new_chapters: bool = False
 
 
 class SeriesSearchResult(BaseModel):
@@ -146,17 +147,17 @@ class SeriesListResponse(BaseModel):
 
 
 class ChapterSummary(BaseModel):
-    entity_id: str
+    number: float
     chapter_number: str
-    downloaded: bool
+    state: Literal["on_disk", "skipped", "missing"]
 
 
 class ChaptersResponse(BaseModel):
     chapters: list[ChapterSummary]
 
 
-class SetDownloadsRequest(BaseModel):
-    downloaded_chapter_ids: list[str]
+class SetSkippedRequest(BaseModel):
+    skipped: list[float]
 
 
 class SearchSeriesResponse(BaseModel):
@@ -247,7 +248,7 @@ def refresh_scanner_operation():
 
 
 def add_series_operation(
-    entity_name: str, entity_id: str, backend: dict | None, enable_tracking: bool, mark_all_tracked: bool
+    entity_name: str, entity_id: str, backend: dict | None, enable_tracking: bool, only_new_chapters: bool
 ):
     """Add a new series to the scanner."""
     scanner.entity_database.add_entity(
@@ -257,7 +258,8 @@ def add_series_operation(
         backend=backend,
         update=True,
         track=enable_tracking,
-        mark_as_tracked=mark_all_tracked,
+        only_new_chapters=only_new_chapters,
+        storage_path=scanner.storage_path,
     )
 
 
@@ -266,9 +268,9 @@ def delete_series_operation(entity_id: str, entity_name: str):
     scanner.entity_database.delete_entity_id(entity_id, entity_name)
 
 
-def set_downloads_operation(entity_id: str, downloaded_chapter_ids: list[str]):
-    """Reconcile the downloaded chapters for a series."""
-    scanner.entity_database.set_downloaded_chapters(entity_id, downloaded_chapter_ids)
+def set_skipped_operation(entity_id: str, skipped: list[float]):
+    """Set which chapters of a series are skipped."""
+    scanner.entity_database.set_skipped_chapters(entity_id, skipped)
 
 
 def clean_orphaned_files_operation():
@@ -322,18 +324,9 @@ def get_series_list_operation():
 
 
 def get_chapters_operation(entity_id: str):
-    """Get chapters for a specific series."""
+    """Get each listed chapter of a series and whether it is on disk, skipped or missing."""
     scanner.reload_scanner()
-    chapters = scanner.entity_database.chapters.database.get(entity_id, [])
-    entity_downloads = scanner.entity_database.entity_downloads
-    return [
-        {
-            "entity_id": chapter.entity_id,
-            "chapter_number": chapter.chapter_string,
-            "downloaded": (entity_id, chapter.entity_id) in entity_downloads,
-        }
-        for chapter in (chapters if chapters is not None else [])
-    ]
+    return scanner.entity_database.chapter_states(entity_id, scanner.storage_path)
 
 
 # API Endpoints
@@ -425,7 +418,7 @@ async def add_series(request: AddSeriesRequest):
         request.entity_id,
         request.backend,
         request.enable_tracking,
-        request.mark_all_tracked,
+        request.only_new_chapters,
     )
     return {"message": f"Series '{request.entity_name}' added successfully"}
 
@@ -437,11 +430,11 @@ async def delete_series(entity_id: str, entity_name: str):
     return {"message": f"Series '{entity_name}' deleted successfully"}
 
 
-@app.put("/api/scanner/series/{entity_id}/downloads", response_model=MessageResponse)
-async def set_series_downloads(entity_id: str, request: SetDownloadsRequest):
-    """Reconcile the downloaded chapters for a series."""
-    await run_scanner_operation(set_downloads_operation, entity_id, request.downloaded_chapter_ids)
-    return {"message": "Downloaded chapters updated successfully"}
+@app.put("/api/scanner/series/{entity_id}/skipped", response_model=MessageResponse)
+async def set_series_skipped(entity_id: str, request: SetSkippedRequest):
+    """Set which chapters of a series are skipped. Chapters on disk are never downloaded, skipped or not."""
+    await run_scanner_operation(set_skipped_operation, entity_id, request.skipped)
+    return {"message": "Skipped chapters updated successfully"}
 
 
 @app.post("/api/scanner/clean-orphaned", response_model=MessageResponse)

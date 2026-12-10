@@ -364,29 +364,27 @@ describe('SeriesPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('opens the chapter downloads dialog from the actions menu, toggles a chapter, and saves', async () => {
+  it('opens the chapter dialog from the actions menu, skips a chapter, and saves', async () => {
     mockSeries()
     server.use(
       http.get('*/api/scanner/series/alpha-id/chapters', () =>
         HttpResponse.json({
           chapters: [
-            { entity_id: 'chapter-1', chapter_number: '1', downloaded: true },
-            { entity_id: 'chapter-2', chapter_number: '2', downloaded: false },
+            { number: 1, chapter_number: '1', state: 'on_disk' },
+            { number: 1.5, chapter_number: '1.5', state: 'skipped' },
+            { number: 2, chapter_number: '2', state: 'missing' },
           ],
         }),
       ),
     )
     let putBody: unknown
     server.use(
-      http.put(
-        '*/api/scanner/series/alpha-id/downloads',
-        async ({ request }) => {
-          putBody = await request.json()
-          return HttpResponse.json({
-            message: 'Downloaded chapters updated successfully',
-          })
-        },
-      ),
+      http.put('*/api/scanner/series/alpha-id/skipped', async ({ request }) => {
+        putBody = await request.json()
+        return HttpResponse.json({
+          message: 'Skipped chapters updated successfully',
+        })
+      }),
     )
     const user = userEvent.setup()
     renderWithClient()
@@ -394,31 +392,75 @@ describe('SeriesPage', () => {
     await screen.findByText('Alpha Manga')
     await openRowMenu(user, 'Alpha Manga')
     await user.click(
-      await screen.findByRole('menuitem', { name: 'Manage downloads' }),
+      await screen.findByRole('menuitem', { name: 'Manage chapters' }),
     )
 
     expect(
-      await screen.findByText('Manage downloads — Alpha Manga'),
+      await screen.findByText('Chapters — Alpha Manga'),
     ).toBeInTheDocument()
-    expect(screen.getByText('1 of 2 downloaded')).toBeInTheDocument()
+    expect(
+      screen.getByText('1 on disk · 1 skipped · 1 missing'),
+    ).toBeInTheDocument()
+    // A chapter on disk cannot be skipped
+    expect(
+      screen.getByRole('checkbox', { name: 'Skip chapter 1' }),
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('checkbox', { name: 'Skip chapter 1.5' }),
+    ).toBeChecked()
 
-    await user.click(screen.getByRole('checkbox', { name: 'Chapter 2' }))
-    expect(screen.getByText('2 of 2 downloaded')).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Skip chapter 2' }))
+    expect(
+      screen.getByText('1 on disk · 2 skipped · 0 missing'),
+    ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(
-      await screen.findByText('Updated downloaded chapters for Alpha Manga'),
+      await screen.findByText('Updated skipped chapters for Alpha Manga'),
     ).toBeInTheDocument()
-    expect(putBody).toEqual({
-      downloaded_chapter_ids: expect.arrayContaining([
-        'chapter-1',
-        'chapter-2',
-      ]),
-    })
+    expect(putBody).toEqual({ skipped: expect.arrayContaining([1.5, 2]) })
+    expect(screen.queryByText('Chapters — Alpha Manga')).not.toBeInTheDocument()
+  })
+
+  it('skip all leaves chapters on disk alone', async () => {
+    mockSeries()
+    server.use(
+      http.get('*/api/scanner/series/alpha-id/chapters', () =>
+        HttpResponse.json({
+          chapters: [
+            { number: 1, chapter_number: '1', state: 'on_disk' },
+            { number: 2, chapter_number: '2', state: 'missing' },
+            { number: 3, chapter_number: '3', state: 'missing' },
+          ],
+        }),
+      ),
+    )
+    let putBody: unknown
+    server.use(
+      http.put('*/api/scanner/series/alpha-id/skipped', async ({ request }) => {
+        putBody = await request.json()
+        return HttpResponse.json({ message: 'ok' })
+      }),
+    )
+    const user = userEvent.setup()
+    renderWithClient()
+
+    await screen.findByText('Alpha Manga')
+    await openRowMenu(user, 'Alpha Manga')
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Manage chapters' }),
+    )
+    await screen.findByText('1 on disk · 0 skipped · 2 missing')
+
+    await user.click(screen.getByRole('button', { name: 'Skip all' }))
     expect(
-      screen.queryByText('Manage downloads — Alpha Manga'),
-    ).not.toBeInTheDocument()
+      screen.getByText('1 on disk · 2 skipped · 0 missing'),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Updated skipped chapters for Alpha Manga')
+    expect(putBody).toEqual({ skipped: [2, 3] })
   })
 
   it('opens the config dialog from the actions menu', async () => {
