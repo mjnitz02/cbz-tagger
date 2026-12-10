@@ -32,9 +32,24 @@ def test_metadata_entity(manga_request_content):
     assert entity.creator_id is None
     assert entity.cover_art_id == "be31ba9c-3490-41ea-b1bd-7f31cad7322f"
     assert entity.created_at == datetime.strptime("2020-07-23 14:50:37", "%Y-%m-%d %H:%M:%S")
+    assert entity.year == 2020
     assert entity.genres == ["Seinen", "Anthology", "Comedy", "Romance", "School Life", "Slice of Life"]
     assert entity.demographic == "Seinen"
     assert entity.language == "ja"
+
+
+def test_metadata_entity_year_is_publication_year_not_created_at(manga_request_response):
+    # A real entry created on the site in 2021 for a series published in 2019
+    entity = MetadataEntity(content=manga_request_response["data"][1])
+    assert entity.created_at.year == 2021
+    assert entity.year == 2019
+
+
+@pytest.mark.parametrize("year", [None, ""])
+def test_metadata_entity_year_falls_back_to_created_at(manga_request_content, year):
+    entity = MetadataEntity(content=manga_request_content)
+    entity.attributes["year"] = year
+    assert entity.year == 2020
 
 
 def test_metadata_entity_does_not_store_extra_descriptions(manga_request_content):

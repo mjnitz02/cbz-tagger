@@ -27,8 +27,7 @@ class InputEntity:
         print(f">>> SEARCHING FOR NEW SERIES [{search_term}]")
         meta_entries = MetadataEntity.from_server_url(query_params={"title": search_term})
         choices = list(
-            f"{manga.title} ({manga.alt_title}) - {manga.created_at.year} - {manga.age_rating}"
-            for manga in meta_entries
+            f"{manga.title} ({manga.alt_title}) - {manga.year} - {manga.age_rating}" for manga in meta_entries
         )
         choice = console_selector(
             choices,

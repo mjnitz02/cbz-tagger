@@ -593,9 +593,7 @@ class EntityDB:
         assign("Count", count)
         assign("Volume", volume)
         assign("Summary", metadata.description)
-        assign("Year", metadata.created_at.year)
-        assign("Month", metadata.created_at.month)
-        assign("Day", metadata.created_at.day)
+        assign("Year", metadata.year)
         assign("Writer", author_name)
         assign("Penciller", artist_name)
         assign("Inker", artist_name)
@@ -636,7 +634,7 @@ class EntityDB:
                 "imprint": None,
                 "name": metadata.title,
                 "comicid": 0,
-                "year": metadata.created_at.year,
+                "year": metadata.year,
                 "description_text": metadata.description,
                 "description_formatted": None,
                 "volume": None,

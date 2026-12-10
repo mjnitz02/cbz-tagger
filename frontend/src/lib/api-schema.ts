@@ -470,8 +470,8 @@ export interface components {
             alt_title: string | null;
             /** All Titles */
             all_titles: string[];
-            /** Created At Year */
-            created_at_year: number;
+            /** Year */
+            year: number;
             /** Age Rating */
             age_rating: string;
             /** Display Name */

@@ -1,7 +1,6 @@
 """Unit tests for web/api.py."""
 
 import asyncio
-from datetime import datetime
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
@@ -401,7 +400,7 @@ class TestAPIEndpoints:
         mock_manga.title = "Test Manga"
         mock_manga.alt_title = "Alt Title"
         mock_manga.all_titles = ["Test Manga", "Alt Title"]
-        mock_manga.created_at = datetime(2020, 1, 1)
+        mock_manga.year = 2020
         mock_manga.age_rating = "safe"
         mock_from_server.return_value = [mock_manga]
 
@@ -414,7 +413,7 @@ class TestAPIEndpoints:
         assert result["entity_id"] == "manga_id"
         assert result["title"] == "Test Manga"
         assert result["alt_title"] == "Alt Title"
-        assert result["created_at_year"] == 2020
+        assert result["year"] == 2020
         assert result["age_rating"] == "safe"
 
     def test_search_series_endpoint_empty_title(self, reset_app_state, client):
@@ -634,7 +633,7 @@ class TestPydanticModels:
             title="Test Manga",
             alt_title="Alt Title",
             all_titles=["Test Manga", "Alt Title"],
-            created_at_year=2020,
+            year=2020,
             age_rating="safe",
             display_name="Test Manga (Alt Title) - 2020 - safe",
         )
@@ -642,7 +641,7 @@ class TestPydanticModels:
         assert result.title == "Test Manga"
         assert result.alt_title == "Alt Title"
         assert len(result.all_titles) == 2
-        assert result.created_at_year == 2020
+        assert result.year == 2020
         assert result.age_rating == "safe"
         assert "2020" in result.display_name
 
