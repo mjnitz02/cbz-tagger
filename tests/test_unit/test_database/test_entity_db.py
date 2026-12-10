@@ -6,6 +6,7 @@ from unittest import mock
 
 import pytest
 
+from cbz_tagger.common import library
 from cbz_tagger.common.enums import Urls
 from cbz_tagger.common.input import InputEntity
 from cbz_tagger.database.entity_db import EntityDB
@@ -1200,7 +1201,8 @@ def test_download_chapter_catches_non_oserror_and_cleans_up(mock_entity_db, mang
 
     assert mock_entity_db.refresh_failures == {"chapter download": 1}
     assert (manga_request_id, chapter_item.entity_id) not in mock_entity_db.entity_downloads
-    manga_dir = tmp_path / next(iter(mock_entity_db.entity_map))
+    manga_name = next(name for name, id in mock_entity_db.entity_map.items() if id == manga_request_id)
+    manga_dir = tmp_path / library.series_folder_name(manga_name, manga_request_id)
     assert list(manga_dir.iterdir()) == []
 
 

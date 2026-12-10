@@ -1,6 +1,8 @@
 import os
 from unittest import mock
 
+SERIES_FOLDER = "Yo Kai Sangokushi Bag of Wisdom {mdx-f2def508-4407-471c-bf2c-86bea3e4e592}"
+
 
 @mock.patch("cbz_tagger.common.input.get_input")
 def test_process_cbz_files(mock_get_input, integration_scanner, build_test_cbz):
@@ -31,8 +33,8 @@ def test_process_cbz_files(mock_get_input, integration_scanner, build_test_cbz):
         for name in files
     ]
     assert set(storage_results) == {
-        "Yo Kai Sangokushi Bag of Wisdom/Yo Kai Sangokushi Bag of Wisdom - Chapter 001.cbz",
-        "Yo Kai Sangokushi Bag of Wisdom/series.json",
+        f"{SERIES_FOLDER}/Yo Kai Sangokushi Bag of Wisdom - Chapter 001.cbz",
+        f"{SERIES_FOLDER}/series.json",
     }
 
     # Create a test cbz file for chapter 2, use existing metadata and process it
@@ -45,9 +47,9 @@ def test_process_cbz_files(mock_get_input, integration_scanner, build_test_cbz):
         for name in files
     ]
     assert set(storage_results) == {
-        "Yo Kai Sangokushi Bag of Wisdom/Yo Kai Sangokushi Bag of Wisdom - Chapter 001.cbz",
-        "Yo Kai Sangokushi Bag of Wisdom/Yo Kai Sangokushi Bag of Wisdom - Chapter 002.cbz",
-        "Yo Kai Sangokushi Bag of Wisdom/series.json",
+        f"{SERIES_FOLDER}/Yo Kai Sangokushi Bag of Wisdom - Chapter 001.cbz",
+        f"{SERIES_FOLDER}/Yo Kai Sangokushi Bag of Wisdom - Chapter 002.cbz",
+        f"{SERIES_FOLDER}/series.json",
     }
 
 

@@ -5,6 +5,9 @@ import pytest
 
 from cbz_tagger.entities.cbz_entity import CbzEntity
 
+# Files take their title from the folder they are written into, not from the tag
+FOLDER = "series name {mdx-00000000-0000-4000-8000-000000000000}"
+
 
 @pytest.fixture
 def mock_cbz_entity():
@@ -25,43 +28,54 @@ def test_get_entity_cover_image_path(mock_cbz_entity):
 @mock.patch("os.makedirs")
 @mock.patch("os.path.exists")
 def test_get_entity_write_path(mock_os_path_exists, mock_os_makedirs, mock_os_chown, mock_cbz_entity):
-    target_dir = os.path.join("/storage_path", "series name")
+    target_dir = os.path.join("/storage_path", FOLDER)
     # Simulate the real-world case: the mounted storage path already exists,
     # only the new series subdirectory does not.
     mock_os_path_exists.side_effect = lambda path: path != target_dir
 
-    actual = mock_cbz_entity.get_entity_write_path("series name", "1")
-    assert actual == "/storage_path/series name/series name - Chapter 001.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "1")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 001.cbz"
     mock_os_makedirs.assert_called_once_with(target_dir, exist_ok=True)
     mock_os_chown.assert_called_once_with(target_dir, mock.ANY, mock.ANY)
 
-    actual = mock_cbz_entity.get_entity_write_path("series name", "10")
-    assert actual == "/storage_path/series name/series name - Chapter 010.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "10")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 010.cbz"
 
-    actual = mock_cbz_entity.get_entity_write_path("series name", "1.1")
-    assert actual == "/storage_path/series name/series name - Chapter 001.1.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "1.1")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 001.1.cbz"
 
-    actual = mock_cbz_entity.get_entity_write_path("series name", "1.10")
-    assert actual == "/storage_path/series name/series name - Chapter 001.10.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "1.10")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 001.10.cbz"
 
-    actual = mock_cbz_entity.get_entity_write_path("series name", "10.1")
-    assert actual == "/storage_path/series name/series name - Chapter 010.1.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "10.1")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 010.1.cbz"
 
-    actual = mock_cbz_entity.get_entity_write_path("series name", "10.12")
-    assert actual == "/storage_path/series name/series name - Chapter 010.12.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "10.12")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 010.12.cbz"
 
-    actual = mock_cbz_entity.get_entity_write_path("series name", "100.1")
-    assert actual == "/storage_path/series name/series name - Chapter 100.1.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "100.1")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 100.1.cbz"
 
-    actual = mock_cbz_entity.get_entity_write_path("series name", "100.12")
-    assert actual == "/storage_path/series name/series name - Chapter 100.12.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "100.12")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 100.12.cbz"
 
     # If there is trash we do the best we can to format the chapter
-    actual = mock_cbz_entity.get_entity_write_path("series name", "1.1a")
-    assert actual == "/storage_path/series name/series name - Chapter 01.1a.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "1.1a")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 01.1a.cbz"
 
-    actual = mock_cbz_entity.get_entity_write_path("series name", "1.10b")
-    assert actual == "/storage_path/series name/series name - Chapter 1.10b.cbz"
+    actual = mock_cbz_entity.get_entity_write_path(FOLDER, "1.10b")
+    assert actual == f"/storage_path/{FOLDER}/series name - Chapter 1.10b.cbz"
+
+
+@mock.patch("os.chown")
+@mock.patch("os.makedirs")
+@mock.patch("os.path.exists", return_value=True)
+def test_get_entity_write_path_uses_the_folder_title(_exists, _makedirs, _chown, mock_cbz_entity):
+    """A folder retitled by hand keeps its files matching it."""
+    folder = "Renamed By Hand {mdx-00000000-0000-4000-8000-000000000000}"
+    actual = mock_cbz_entity.get_entity_write_path(folder, "1")
+    assert actual == f"/storage_path/{folder}/Renamed By Hand - Chapter 001.cbz"
+    assert mock_cbz_entity.get_mylar_series_json_path(folder) == f"/storage_path/{folder}/series.json"
 
 
 @pytest.mark.parametrize(

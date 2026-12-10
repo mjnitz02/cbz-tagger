@@ -2,7 +2,7 @@ import base64
 
 from pydantic import BaseModel
 
-APPLICATION_MAJOR_VERSION = 4
+APPLICATION_MAJOR_VERSION = 6
 
 
 IgnoredTags = {
