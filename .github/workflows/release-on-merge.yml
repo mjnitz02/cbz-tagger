@@ -70,7 +70,7 @@ jobs:
       - name: Extract metadata (tags, labels) for Docker
         if: steps.plan.outputs.release == 'true'
         id: meta
-        uses: docker/metadata-action@1ec73021df0717d8bef7700a897c064453280439
+        uses: docker/metadata-action@01ed1929589cb9e989fddceac0e29eb4f95e62e5
         with:
           images: ghcr.io/${{ github.repository }}
           # `latest` comes for free: metadata-action's default flavor is
