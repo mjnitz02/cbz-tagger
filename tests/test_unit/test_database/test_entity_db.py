@@ -8,7 +8,11 @@ import pytest
 
 from cbz_tagger.common import library
 from cbz_tagger.common.enums import Urls
+from cbz_tagger.database.entity_db import CATALOG_FILE
+from cbz_tagger.database.entity_db import V6_BACKUP_FILE
 from cbz_tagger.database.entity_db import EntityDB
+from cbz_tagger.database.entity_db import MonitoredSeries
+from cbz_tagger.database.entity_db import migrate_v6_catalog
 from cbz_tagger.entities.cover_entity import CoverEntity
 from cbz_tagger.entities.metadata_entity import MetadataEntity
 
@@ -21,8 +25,7 @@ def simple_mock_entity_db():
 
 
 def test_entity_db_can_store_and_load(mock_entity_db, manga_request_id):
-    assert mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
-    assert mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
+    mock_entity_db.monitored[manga_request_id] = MonitoredSeries(plugin_type="wbc", plugin_id="abc", skipped={2.0, 1.5})
     assert len(mock_entity_db.authors) == 1
     assert len(mock_entity_db.covers) == 1
     assert len(mock_entity_db.metadata) == 1
@@ -30,9 +33,13 @@ def test_entity_db_can_store_and_load(mock_entity_db, manga_request_id):
     assert len(mock_entity_db.chapters) == 1
 
     json_str = mock_entity_db.to_json()
+    assert json.loads(json_str)["monitored"] == {
+        manga_request_id: {"plugin_type": "wbc", "plugin_id": "abc", "skipped": [1.5, 2.0]}
+    }
     new_mock_entity_db = EntityDB.from_json("mock", json_str)
-    assert new_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
-    assert new_mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
+    assert new_mock_entity_db.monitored == {
+        manga_request_id: MonitoredSeries(plugin_type="wbc", plugin_id="abc", skipped={1.5, 2.0})
+    }
     assert len(new_mock_entity_db.authors) == 1
     assert len(new_mock_entity_db.covers) == 1
     assert len(new_mock_entity_db.metadata) == 1
@@ -43,56 +50,97 @@ def test_entity_db_can_store_and_load(mock_entity_db, manga_request_id):
     assert json_str == new_json_str
 
 
-def test_entity_db_can_load_backwards_compatible(mock_entity_db, manga_request_id):
-    assert mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
-    assert mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
-    assert len(mock_entity_db.authors) == 1
-    assert len(mock_entity_db.covers) == 1
-    assert len(mock_entity_db.metadata) == 1
-    assert len(mock_entity_db.volumes) == 1
-    assert len(mock_entity_db.chapters) == 1
+def test_monitored_series_on_the_default_plugin_stores_nothing():
+    series = MonitoredSeries()
+    assert series.chapter_plugin == {}
+    assert series.to_json() == {}
+    assert MonitoredSeries.from_json({}) == series
 
-    legacy_json_dump = {
-        "entity_map": mock_entity_db.entity_map,
-        "entity_names": mock_entity_db.entity_names,
-        "metadata": mock_entity_db.metadata.to_json(),
-        "covers": mock_entity_db.covers.to_json(),
-        "authors": mock_entity_db.authors.to_json(),
-        "volumes": mock_entity_db.volumes.to_json(),
+
+def v6_catalog(entity_db, manga_name, manga_request_id, **overrides):
+    """A catalog as 6.2 saved it: the name maps, download records and tracking keys beside the cached collections."""
+    content = {
+        "entity_map": {manga_name: manga_request_id, "Untracked": "untracked-id"},
+        "entity_names": {manga_request_id: manga_name, "untracked-id": "Untracked"},
+        "entity_downloads": [[manga_request_id, "chapter-a"]],
+        "entity_tracked": [manga_request_id],
+        "entity_chapter_plugin": {
+            manga_request_id: {"plugin_type": "wbc", "plugin_id": "abc"},
+            "untracked-id": {"plugin_type": "wbc", "plugin_id": "old"},
+        },
+        "entity_skipped": {manga_request_id: [3.0, 1.5]},
+        "metadata": entity_db.metadata.to_json(),
+        "covers": entity_db.covers.to_json(),
+        "authors": entity_db.authors.to_json(),
+        "volumes": entity_db.volumes.to_json(),
+        "chapters": entity_db.chapters.to_json(),
     }
-    legacy_json_dump = json.dumps(legacy_json_dump)
-    new_mock_entity_db = EntityDB.from_json("mock", legacy_json_dump)
-    assert new_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
-    assert new_mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
-    assert len(new_mock_entity_db.authors) == 1
-    assert len(new_mock_entity_db.covers) == 1
-    assert len(new_mock_entity_db.metadata) == 1
-    assert len(new_mock_entity_db.volumes) == 1
-    assert len(new_mock_entity_db.chapters) == 0
-    assert len(new_mock_entity_db.entity_downloads) == 0
-    assert len(new_mock_entity_db.entity_tracked) == 0
-    assert new_mock_entity_db.needs_skip_seed
+    content.update(overrides)
+    return content
 
 
-@pytest.mark.parametrize(
-    "entity_name,expected",
-    [
-        ("SimpleName", "SimpleName"),
-        ("Simple Name", "Simple Name"),
-        ("Simple Name?", "Simple Name"),
-        (" Simple Name?", "Simple Name"),
-        ("Simple Name - with hyphen", "Simple Name with hyphen"),
-        ("Simple Name : with colon", "Simple Name with colon"),
-        ("Simple Name: with colon", "Simple Name with colon"),
-        ("Simple Name: with colon @ comic", "Simple Name with colon comic"),
-        ("SOME×CONTENT", "SOME CONTENT"),
-        ("Simple Name Apostrophe'", "Simple Name Apostrophe'"),
-        ("Simple Name's Apostrophe", "Simple Name's Apostrophe"),
-    ],
-)
-def test_entity_db_to_entity_name_cleaning(mock_entity_db, entity_name, expected):
-    actual = mock_entity_db.clean_entity_name(entity_name)
-    assert expected == actual
+def test_migrate_v6_catalog_keeps_tracked_series_their_plugin_and_skips(mock_entity_db, manga_name, manga_request_id):
+    migrated = migrate_v6_catalog(v6_catalog(mock_entity_db, manga_name, manga_request_id))
+
+    assert migrated["monitored"] == {
+        manga_request_id: {"plugin_type": "wbc", "plugin_id": "abc", "skipped": [1.5, 3.0]}
+    }
+    assert sorted(migrated) == ["authors", "chapters", "covers", "metadata", "monitored", "volumes"]
+
+
+def test_migrate_v6_catalog_tracked_series_on_the_default_plugin(mock_entity_db, manga_name, manga_request_id):
+    content = v6_catalog(mock_entity_db, manga_name, manga_request_id, entity_chapter_plugin={}, entity_skipped={})
+    assert migrate_v6_catalog(content)["monitored"] == {manga_request_id: {}}
+
+
+def test_migrate_v6_catalog_refuses_a_catalog_from_before_6_2(mock_entity_db, manga_name, manga_request_id):
+    content = v6_catalog(mock_entity_db, manga_name, manga_request_id)
+    del content["entity_skipped"]
+    with pytest.raises(RuntimeError, match="before cbz-tagger 6.2"):
+        migrate_v6_catalog(content)
+
+
+def test_load_migrates_a_v6_catalog_once_and_keeps_a_copy(mock_entity_db, manga_name, manga_request_id, tmp_path):
+    v6_json = json.dumps(v6_catalog(mock_entity_db, manga_name, manga_request_id))
+    (tmp_path / CATALOG_FILE).write_text(v6_json, encoding="UTF-8")
+
+    entity_db = EntityDB.load(str(tmp_path))
+
+    assert entity_db.monitored == {
+        manga_request_id: MonitoredSeries(plugin_type="wbc", plugin_id="abc", skipped={1.5, 3.0})
+    }
+    assert (tmp_path / V6_BACKUP_FILE).read_text(encoding="UTF-8") == v6_json
+    assert "monitored" in json.loads((tmp_path / CATALOG_FILE).read_text(encoding="UTF-8"))
+    # A second load reads the new format and leaves the copy alone
+    (tmp_path / V6_BACKUP_FILE).unlink()
+    assert EntityDB.load(str(tmp_path)).monitored == entity_db.monitored
+    assert not (tmp_path / V6_BACKUP_FILE).exists()
+
+
+def test_load_drops_the_cache_of_series_that_were_not_tracked(mock_entity_db, manga_name, manga_request_id, tmp_path):
+    content = v6_catalog(mock_entity_db, manga_name, manga_request_id, entity_tracked=[])
+    (tmp_path / CATALOG_FILE).write_text(json.dumps(content), encoding="UTF-8")
+
+    entity_db = EntityDB.load(str(tmp_path))
+
+    assert entity_db.monitored == {}
+    assert len(entity_db.metadata) == 0
+    assert len(entity_db.chapters) == 0
+    assert len(entity_db.covers) == 0
+    assert len(entity_db.volumes) == 0
+
+
+def test_load_refuses_a_catalog_from_before_6_2_and_leaves_it_alone(
+    mock_entity_db, manga_name, manga_request_id, tmp_path
+):
+    content = v6_catalog(mock_entity_db, manga_name, manga_request_id)
+    del content["entity_skipped"]
+    (tmp_path / CATALOG_FILE).write_text(json.dumps(content), encoding="UTF-8")
+
+    with pytest.raises(RuntimeError):
+        EntityDB.load(str(tmp_path))
+    assert "entity_map" in json.loads((tmp_path / CATALOG_FILE).read_text(encoding="UTF-8"))
+    assert not (tmp_path / V6_BACKUP_FILE).exists()
 
 
 @pytest.mark.parametrize(
@@ -112,9 +160,9 @@ def test_entity_db_to_entity_name_cleaning(mock_entity_db, entity_name, expected
         "chapter 100 - use the default cover id",
     ],
 )
-def test_entity_db_to_local_image_file(mock_entity_db, manga_name, chapter_number, expected_filename):
+def test_entity_db_to_local_image_file(mock_entity_db, manga_request_id, chapter_number, expected_filename):
     """Test behaviour when all covers have a volume present"""
-    actual = mock_entity_db.to_local_image_file(manga_name, chapter_number)
+    actual = mock_entity_db.to_local_image_file(manga_request_id, chapter_number)
     assert expected_filename == actual
 
 
@@ -142,7 +190,7 @@ def test_entity_db_to_local_image_file(mock_entity_db, manga_name, chapter_numbe
     ],
 )
 def test_entity_db_to_local_image_file_with_un_volumed_covers(
-    mock_entity_db, manga_name, manga_request_id, chapter_number, expected_filename
+    mock_entity_db, manga_request_id, chapter_number, expected_filename
 ):
     """Test behaviour if there are covers for volumes not tracked. This uses the synthetic volume processing to
     try and associate the volume with the cover"""
@@ -167,59 +215,59 @@ def test_entity_db_to_local_image_file_with_un_volumed_covers(
             }
         )
     )
-    actual = mock_entity_db.to_local_image_file(manga_name, chapter_number)
+    actual = mock_entity_db.to_local_image_file(manga_request_id, chapter_number)
     assert expected_filename == actual
 
 
-def test_entity_db_to_local_image_file_if_not_found(mock_entity_db, manga_request_id, manga_name):
+def test_entity_db_to_local_image_file_if_not_found(mock_entity_db, manga_request_id):
     # Artificially remove the volume 2 cover
     mock_entity_db.covers.database[manga_request_id].pop(1)
     # Artificially remove the fallback cover, volume 4
     mock_entity_db.covers.database[manga_request_id].pop(0)
-    actual = mock_entity_db.to_local_image_file(manga_name, "4")
+    actual = mock_entity_db.to_local_image_file(manga_request_id, "4")
     # Fallback should end up as volume 3 cover
     assert "a2b7bbe2-3a79-46a4-8960-e0e65a666194.jpg" == actual
 
 
-def test_entity_db_to_xml_str_chapter_1(mock_entity_db, manga_name, mock_chapter_1_xml):
-    actual = mock_entity_db.to_xml_string(manga_name, "1")
+def test_entity_db_to_xml_str_chapter_1(mock_entity_db, manga_request_id, mock_chapter_1_xml):
+    actual = mock_entity_db.to_xml_string(manga_request_id, "1")
     assert mock_chapter_1_xml == actual
 
 
-def test_entity_db_to_xml_str_chapter_10(mock_entity_db, manga_name, mock_chapter_10_xml):
-    actual = mock_entity_db.to_xml_string(manga_name, "10")
+def test_entity_db_to_xml_str_chapter_10(mock_entity_db, manga_request_id, mock_chapter_10_xml):
+    actual = mock_entity_db.to_xml_string(manga_request_id, "10")
     assert mock_chapter_10_xml == actual
 
 
 def test_entity_db_to_xml_str_chapter_1_with_ended_and_no_last_chapter(
-    mock_entity_db, manga_request_id, manga_name, mock_chapter_1_xml
+    mock_entity_db, manga_request_id, mock_chapter_1_xml
 ):
     mock_entity_db.metadata.database[manga_request_id].content["attributes"]["status"] = "completed"
-    actual = mock_entity_db.to_xml_string(manga_name, "1")
+    actual = mock_entity_db.to_xml_string(manga_request_id, "1")
     assert mock_chapter_1_xml == actual
 
 
 def test_entity_db_to_xml_str_chapter_1_with_ended_and_last_chapter(
-    mock_entity_db, manga_request_id, manga_name, mock_chapter_1_xml_with_count_3
+    mock_entity_db, manga_request_id, mock_chapter_1_xml_with_count_3
 ):
     mock_entity_db.metadata.database[manga_request_id].content["attributes"]["status"] = "completed"
     mock_entity_db.metadata.database[manga_request_id].content["attributes"]["lastChapter"] = "3"
-    actual = mock_entity_db.to_xml_string(manga_name, "1")
+    actual = mock_entity_db.to_xml_string(manga_request_id, "1")
     assert mock_chapter_1_xml_with_count_3 == actual
 
 
-def test_entity_db_year_is_publication_year_not_created_at(mock_entity_db, manga_request_id, manga_name):
+def test_entity_db_year_is_publication_year_not_created_at(mock_entity_db, manga_request_id):
     # The entry was created on the site in 2020; a different publication year must win in both files
     mock_entity_db.metadata.database[manga_request_id].content["attributes"]["year"] = 2017
-    xml = mock_entity_db.to_xml_string(manga_name, "1")
+    xml = mock_entity_db.to_xml_string(manga_request_id, "1")
     assert "<Year>2017</Year>" in xml
     assert "<Month>" not in xml
     assert "<Day>" not in xml
-    assert '"year": 2017,' in mock_entity_db.to_mylar_series_json(manga_name)
+    assert '"year": 2017,' in mock_entity_db.to_mylar_series_json(manga_request_id)
 
 
-def test_entity_db_to_mylar_json_with_continuing(mock_entity_db, manga_name):
-    actual = mock_entity_db.to_mylar_series_json(manga_name)
+def test_entity_db_to_mylar_json_with_continuing(mock_entity_db, manga_request_id):
+    actual = mock_entity_db.to_mylar_series_json(manga_request_id)
     assert actual == (
         "{\n"
         '    "version": "1.0.2",\n'
@@ -245,10 +293,10 @@ def test_entity_db_to_mylar_json_with_continuing(mock_entity_db, manga_name):
     )
 
 
-def test_entity_db_to_mylar_json_with_ended(mock_entity_db, manga_request_id, manga_name):
+def test_entity_db_to_mylar_json_with_ended(mock_entity_db, manga_request_id):
     mock_entity_db.metadata.database[manga_request_id].content["attributes"]["status"] = "completed"
     mock_entity_db.metadata.database[manga_request_id].content["attributes"]["lastChapter"] = "3"
-    actual = mock_entity_db.to_mylar_series_json(manga_name)
+    actual = mock_entity_db.to_mylar_series_json(manga_request_id)
     assert actual == (
         "{\n"
         '    "version": "1.0.2",\n'
@@ -274,234 +322,120 @@ def test_entity_db_to_mylar_json_with_ended(mock_entity_db, manga_request_id, ma
     )
 
 
-def test_entity_db_add_new_manga_without_update(
-    simple_mock_entity_db, manga_name, manga_request_id, manga_request_response
-):
-    with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
-        mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
+def test_monitor_series_without_update(simple_mock_entity_db, manga_name, manga_request_id):
+    simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
+    simple_mock_entity_db.monitor_series(manga_request_id, manga_name, update=False)
 
-        simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
-        simple_mock_entity_db.add_entity("Oshimai", manga_request_id, manga_name=manga_name, update=False)
-
-        # Assert the entity maps are populated
-        assert simple_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
-        assert simple_mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
-
-        # Assert the individual entity databases have not been updated during the add operation
-        assert len(simple_mock_entity_db.authors) == 0
-        assert len(simple_mock_entity_db.covers) == 0
-        assert len(simple_mock_entity_db.metadata) == 0
-        assert len(simple_mock_entity_db.volumes) == 0
-        assert len(simple_mock_entity_db.chapters) == 0
-
-        simple_mock_entity_db.update_manga_entity_id.assert_not_called()
+    assert simple_mock_entity_db.monitored == {manga_request_id: MonitoredSeries()}
+    assert len(simple_mock_entity_db.metadata) == 0
+    simple_mock_entity_db.update_manga_entity_id.assert_not_called()
+    simple_mock_entity_db.save.assert_called_once()
 
 
-def test_entity_db_add_new_manga_with_update(
-    simple_mock_entity_db, manga_name, manga_request_id, manga_request_response
-):
-    with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
-        mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
+def test_monitor_series_with_update(simple_mock_entity_db, manga_name, manga_request_id):
+    simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
+    simple_mock_entity_db.monitor_series(manga_request_id, manga_name)
 
-        simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
-        simple_mock_entity_db.add_entity("Oshimai", manga_request_id, manga_name=manga_name, update=True)
-
-        # Assert the entity maps are populated
-        assert simple_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
-        assert simple_mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
-
-        simple_mock_entity_db.update_manga_entity_id.assert_called_once_with(manga_request_id)
+    simple_mock_entity_db.update_manga_entity_id.assert_called_once_with(manga_request_id)
 
 
-def test_entity_db_add_new_manga_with_only_new_chapters(
+def test_monitor_series_stores_its_plugin_before_the_first_fetch(simple_mock_entity_db, manga_name, manga_request_id):
+    """The first chapter list has to come from the chosen plugin, so the plugin is stored before updating."""
+    plugins_seen = []
+    simple_mock_entity_db.update_manga_entity_id = lambda entity_id: plugins_seen.append(
+        simple_mock_entity_db.chapter_plugin(entity_id)
+    )
+    simple_mock_entity_db.monitor_series(
+        manga_request_id, manga_name, backend={"plugin_type": "wbc", "plugin_id": "abc"}
+    )
+
+    assert plugins_seen == [{"plugin_type": "wbc", "plugin_id": "abc"}]
+    assert simple_mock_entity_db.monitored[manga_request_id] == MonitoredSeries(plugin_type="wbc", plugin_id="abc")
+
+
+def test_monitor_series_already_monitored_changes_nothing(simple_mock_entity_db, manga_name, manga_request_id):
+    simple_mock_entity_db.monitored[manga_request_id] = MonitoredSeries(skipped={1.0})
+    simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
+
+    simple_mock_entity_db.monitor_series(manga_request_id, manga_name, backend={"plugin_type": "wbc"})
+
+    assert simple_mock_entity_db.monitored == {manga_request_id: MonitoredSeries(skipped={1.0})}
+    simple_mock_entity_db.update_manga_entity_id.assert_not_called()
+    simple_mock_entity_db.save.assert_not_called()
+
+
+def test_monitor_series_with_only_new_chapters(
     simple_mock_entity_db,
     mock_chapter_db,
     manga_name,
     manga_request_id,
     tmp_path,
 ):
-    """Every listed chapter not on disk is skipped, and the tagged folder is created for the series."""
+    """Every listed chapter not on disk is skipped, and the series keeps its existing folder."""
     folder = tmp_path / library.series_folder_name(manga_name, manga_request_id)
     folder.mkdir()
     (folder / f"{manga_name} - Chapter 005.cbz").write_bytes(b"")
 
     simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
     simple_mock_entity_db.chapters = mock_chapter_db
-    simple_mock_entity_db.add_entity(
-        "Oshimai",
-        manga_request_id,
-        manga_name=manga_name,
-        track=True,
-        only_new_chapters=True,
-        storage_path=str(tmp_path),
+    simple_mock_entity_db.monitor_series(
+        manga_request_id, "A Different Title", only_new_chapters=True, storage_path=str(tmp_path)
     )
 
-    assert simple_mock_entity_db.entity_tracked == {manga_request_id}
-    assert simple_mock_entity_db.entity_skipped == {manga_request_id: {3.0, 8.0, 11.0}}
+    assert simple_mock_entity_db.monitored == {manga_request_id: MonitoredSeries(skipped={3.0, 8.0, 11.0})}
     assert simple_mock_entity_db.get_missing_chapters(str(tmp_path)) == []
+    assert [p.name for p in tmp_path.iterdir()] == [folder.name]
 
 
-def test_entity_db_add_tracked_series_creates_its_folder(
-    simple_mock_entity_db, mock_chapter_db, manga_name, manga_request_id, tmp_path
+def test_monitor_series_creates_its_folder_from_the_title(
+    simple_mock_entity_db, mock_chapter_db, manga_request_id, tmp_path
 ):
     """A new library gets a series folder before its first download, so the storage guard lets it through."""
     simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
     simple_mock_entity_db.chapters = mock_chapter_db
 
-    simple_mock_entity_db.add_entity(
-        "Oshimai", manga_request_id, manga_name=manga_name, track=True, storage_path=str(tmp_path)
-    )
+    simple_mock_entity_db.monitor_series(manga_request_id, "Chi's Sweet: Home", storage_path=str(tmp_path))
 
-    assert [p.name for p in tmp_path.iterdir()] == [library.series_folder_name(manga_name, manga_request_id)]
+    assert [p.name for p in tmp_path.iterdir()] == [f"Chis Sweet Home {{mdx-{manga_request_id}}}"]
     assert library.has_tagged_folders(str(tmp_path))
-    assert simple_mock_entity_db.entity_skipped == {}
+    assert simple_mock_entity_db.monitored[manga_request_id].skipped == set()
 
 
-def test_entity_db_add_untracked_series_creates_no_folder(
-    simple_mock_entity_db, manga_name, manga_request_id, tmp_path
-):
-    simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
-    simple_mock_entity_db.add_entity("Oshimai", manga_request_id, manga_name=manga_name, storage_path=str(tmp_path))
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_entity_db_add_creates_no_storage_root(simple_mock_entity_db, manga_name, manga_request_id, tmp_path):
+def test_monitor_series_creates_no_storage_root(simple_mock_entity_db, manga_name, manga_request_id, tmp_path):
     simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
     storage = tmp_path / "unmounted"
-    simple_mock_entity_db.add_entity(
-        "Oshimai", manga_request_id, manga_name=manga_name, track=True, storage_path=str(storage)
-    )
+    simple_mock_entity_db.monitor_series(manga_request_id, manga_name, storage_path=str(storage))
     assert not storage.exists()
 
 
-def test_entity_db_add_new_manga_with_tracking(
-    simple_mock_entity_db,
-    mock_chapter_db,
-    manga_name,
-    manga_request_id,
-    manga_request_response,
-):
-    with mock.patch.object(MetadataEntity, "from_server_url") as mock_from_server_url:
-        mock_from_server_url.return_value = [MetadataEntity(data) for data in manga_request_response["data"]]
-
-        simple_mock_entity_db.update_manga_entity_id = mock.MagicMock()
-        simple_mock_entity_db.chapters = mock_chapter_db
-        simple_mock_entity_db.add_entity("Oshimai", manga_request_id, manga_name=manga_name, track=True)
-
-        # Assert the entity maps are populated
-        assert simple_mock_entity_db.entity_map == {"Kanojyo to Himitsu to Koimoyou": manga_request_id}
-        assert simple_mock_entity_db.entity_names == {manga_request_id: "Oshimai"}
-        assert simple_mock_entity_db.entity_tracked == {"831b12b8-2d0e-4397-8719-1efee4c32f40"}
-        assert simple_mock_entity_db.entity_skipped == {}
-
-
-def test_entity_db_remove_entity_id_from_tracking(simple_mock_entity_db, manga_request_id):
-    """Test remove_entity_id_from_tracking function individually"""
-    # Setup entity in tracking
-    simple_mock_entity_db.entity_tracked.add(manga_request_id)
-    simple_mock_entity_db.entity_chapter_plugin[manga_request_id] = {
-        "plugin_type": "mdx",
-        "plugin_id": manga_request_id,
+def test_archive_series_drops_it_and_its_cache_but_not_its_files(simple_mock_entity_db, manga_request_id, tmp_path):
+    folder = tmp_path / library.series_folder_name("Test Manga", manga_request_id)
+    folder.mkdir()
+    (folder / "Test Manga - Chapter 001.cbz").write_bytes(b"")
+    simple_mock_entity_db.monitored = {
+        manga_request_id: MonitoredSeries(plugin_type="wbc", plugin_id="abc", skipped={1.0}),
+        "other_entity": MonitoredSeries(skipped={2.0}),
     }
-    simple_mock_entity_db.entity_skipped = {manga_request_id: {1.0}, "other_entity": {2.0}}
+    for collection in ("metadata", "covers", "volumes", "chapters"):
+        getattr(simple_mock_entity_db, collection).database = {manga_request_id: mock.MagicMock(), "other_entity": 1}
 
-    # Call the function
-    simple_mock_entity_db.remove_entity_id_from_tracking(manga_request_id)
+    simple_mock_entity_db.archive_series(manga_request_id)
 
-    # Verify entity is removed from tracking, and only its skipped chapters go with it
-    assert manga_request_id not in simple_mock_entity_db.entity_tracked
-    assert manga_request_id not in simple_mock_entity_db.entity_chapter_plugin
-    assert simple_mock_entity_db.entity_skipped == {"other_entity": {2.0}}
-
-    # Verify save was called
+    assert simple_mock_entity_db.monitored == {"other_entity": MonitoredSeries(skipped={2.0})}
+    for collection in ("metadata", "covers", "volumes", "chapters"):
+        assert getattr(simple_mock_entity_db, collection).database == {"other_entity": 1}
+    assert (folder / "Test Manga - Chapter 001.cbz").exists()
     simple_mock_entity_db.save.assert_called()
 
 
-def test_entity_db_remove_entity_id_from_tracking_not_tracked(simple_mock_entity_db, manga_request_id):
-    """Test remove_entity_id_from_tracking with entity not in tracking"""
-    # Call the function
-    simple_mock_entity_db.remove_entity_id_from_tracking(manga_request_id)
-
-    # Verify entity still not in tracking (no change)
-    assert manga_request_id not in simple_mock_entity_db.entity_tracked
-
-    # Verify save was called
-    simple_mock_entity_db.save.assert_called()
-
-
-def test_entity_db_delete_entity_id(simple_mock_entity_db, manga_request_id):
-    """Test delete_entity_id function individually"""
-    manga_name = "Test Manga"
-
-    # Setup entity in all databases
-    simple_mock_entity_db.entity_map[manga_name] = manga_request_id
-    simple_mock_entity_db.entity_names[manga_request_id] = "Clean Test Manga"
-    simple_mock_entity_db.entity_tracked.add(manga_request_id)
-    simple_mock_entity_db.entity_chapter_plugin[manga_request_id] = {
-        "plugin_type": "mdx",
-        "plugin_id": manga_request_id,
-    }
-    simple_mock_entity_db.entity_skipped[manga_request_id] = {1.0}
-
-    # Mock the individual databases
+def test_archive_series_partly_cached_or_not_monitored(simple_mock_entity_db, manga_request_id):
     simple_mock_entity_db.metadata.database = {manga_request_id: mock.MagicMock()}
-    simple_mock_entity_db.covers.database = {manga_request_id: mock.MagicMock()}
-    simple_mock_entity_db.volumes.database = {manga_request_id: mock.MagicMock()}
-    simple_mock_entity_db.chapters.database = {manga_request_id: mock.MagicMock()}
 
-    # Verify initial state
-    assert manga_name in simple_mock_entity_db.entity_map
-    assert manga_request_id in simple_mock_entity_db.entity_names
-    assert manga_request_id in simple_mock_entity_db.entity_tracked
-    assert manga_request_id in simple_mock_entity_db.entity_chapter_plugin
-    assert manga_request_id in simple_mock_entity_db.metadata.database
-    assert manga_request_id in simple_mock_entity_db.covers.database
-    assert manga_request_id in simple_mock_entity_db.volumes.database
-    assert manga_request_id in simple_mock_entity_db.chapters.database
+    simple_mock_entity_db.archive_series(manga_request_id)
+    simple_mock_entity_db.archive_series(manga_request_id)
 
-    # Call the function
-    simple_mock_entity_db.delete_entity_id(manga_request_id, manga_name)
-
-    # Verify entity is completely removed
-    assert manga_name not in simple_mock_entity_db.entity_map
-    assert manga_request_id not in simple_mock_entity_db.entity_names
-    assert manga_request_id not in simple_mock_entity_db.entity_tracked
-    assert manga_request_id not in simple_mock_entity_db.entity_chapter_plugin
-    assert manga_request_id not in simple_mock_entity_db.entity_skipped
-    assert manga_request_id not in simple_mock_entity_db.metadata.database
-    assert manga_request_id not in simple_mock_entity_db.covers.database
-    assert manga_request_id not in simple_mock_entity_db.volumes.database
-    assert manga_request_id not in simple_mock_entity_db.chapters.database
-
-    # Verify save was called
-    simple_mock_entity_db.save.assert_called()
-
-
-def test_entity_db_delete_entity_id_missing_from_some_databases(simple_mock_entity_db, manga_request_id):
-    """Test delete_entity_id when entity is missing from some databases"""
-    manga_name = "Test Manga"
-
-    # Setup entity in only some databases (simulating partial data)
-    simple_mock_entity_db.entity_map[manga_name] = manga_request_id
-    simple_mock_entity_db.entity_names[manga_request_id] = "Clean Test Manga"
-    simple_mock_entity_db.entity_tracked.add(manga_request_id)
-
-    # Only add to metadata database, not others
-    simple_mock_entity_db.metadata.database = {manga_request_id: mock.MagicMock()}
-    simple_mock_entity_db.covers.database = {}
-    simple_mock_entity_db.volumes.database = {}
-    simple_mock_entity_db.chapters.database = {}
-
-    # Call the function - should not raise any errors
-    simple_mock_entity_db.delete_entity_id(manga_request_id, manga_name)
-
-    # Verify entity is removed from all maps
-    assert manga_name not in simple_mock_entity_db.entity_map
-    assert manga_request_id not in simple_mock_entity_db.entity_names
-    assert manga_request_id not in simple_mock_entity_db.entity_tracked
-    assert manga_request_id not in simple_mock_entity_db.metadata.database
-
-    # Verify save was called
+    assert simple_mock_entity_db.monitored == {}
+    assert simple_mock_entity_db.metadata.database == {}
     simple_mock_entity_db.save.assert_called()
 
 
@@ -570,7 +504,7 @@ def test_entity_db_update_calls_each_entity_when_no_existing_metadata(
 
 def test_entity_db_refresh_calls_all_entities(mock_entity_db_with_mock_updates, manga_request_id):
     mock_entity_db_with_mock_updates.update_manga_entity_id_metadata_and_find_updated_ids = mock.MagicMock(
-        return_value=list(mock_entity_db_with_mock_updates.entity_names.keys())
+        return_value=list(mock_entity_db_with_mock_updates.monitored)
     )
     mock_entity_db_with_mock_updates.update_manga_entity_id = mock.MagicMock()
     mock_entity_db_with_mock_updates.covers.remove_orphaned_covers = mock.MagicMock()
@@ -585,8 +519,7 @@ def test_entity_db_refresh_calls_all_entities(mock_entity_db_with_mock_updates, 
 def test_entity_db_update_does_nothing_with_unknown():
     entity_db = EntityDB("mock")
     entity_db.update_manga_entity_id(None)
-    assert entity_db.entity_map == {}
-    assert entity_db.entity_names == {}
+    assert entity_db.monitored == {}
     assert len(entity_db.authors) == 0
     assert len(entity_db.covers) == 0
     assert len(entity_db.metadata) == 0
@@ -598,15 +531,15 @@ def test_entity_database_image_db_path(mock_entity_db, temp_folder_path):
     assert expected == mock_entity_db.image_db_path
 
 
-def test_entity_database_to_state(mock_entity_db, manga_name):
-    state = mock_entity_db.to_state()
+def test_entity_database_to_state(mock_entity_db, manga_request_id, tmp_path):
+    (tmp_path / library.series_folder_name("Title Picked When Added", manga_request_id)).mkdir()
+    state = mock_entity_db.to_state(str(tmp_path))
     assert state == [
         {
             "entity_id": "831b12b8-2d0e-4397-8719-1efee4c32f40",
-            "name": manga_name,
+            "name": "Title Picked When Added",
             "name_link": f"https://{Urls.MDX}/title/831b12b8-2d0e-4397-8719-1efee4c32f40",
             "status": "ongoing",
-            "tracked": False,
             "latest_chapter": "11",
             "latest_chapter_date": datetime(2021, 7, 13, 8, 28, 1, tzinfo=UTC),
             "metadata_updated": "2022-12-31T11:57:41+00:00",
@@ -616,9 +549,24 @@ def test_entity_database_to_state(mock_entity_db, manga_name):
     ]
 
 
+def test_entity_database_to_state_names_a_series_without_a_folder_by_its_metadata_title(
+    mock_entity_db, manga_request_id, tmp_path
+):
+    mock_entity_db.monitored[manga_request_id] = MonitoredSeries(plugin_type="wbc", plugin_id="abc")
+    [row] = mock_entity_db.to_state(str(tmp_path))
+    assert row["name"] == mock_entity_db.metadata[manga_request_id].title
+    assert row["plugin"] == "wbc"
+    assert row["plugin_link"].endswith("abc")
+
+
+def test_entity_database_to_state_lists_monitored_series_only(mock_entity_db, manga_request_id, tmp_path):
+    mock_entity_db.monitored = {}
+    assert mock_entity_db.to_state(str(tmp_path)) == []
+
+
 def test_entity_database_creates_new_database_with_none_present(temp_folder_path):
-    entity_database = EntityDB(temp_folder_path)
-    assert entity_database.entity_map == {}
+    entity_database = EntityDB.load(temp_folder_path)
+    assert entity_database.monitored == {}
 
 
 def test_entity_database_can_save_and_load(mock_entity_db_with_saving, temp_dir):
@@ -629,13 +577,13 @@ def test_entity_database_can_save_and_load(mock_entity_db_with_saving, temp_dir)
     assert mock_entity_db_with_saving.to_json() == entity_database.to_json()
 
 
-def test_entity_database_no_missing_chapters_with_no_tracked_entities(mock_entity_db, tmp_path):
+def test_entity_database_no_missing_chapters_with_no_monitored_entities(mock_entity_db, tmp_path):
+    mock_entity_db.monitored = {}
     missing_chapters = mock_entity_db.get_missing_chapters(str(tmp_path))
     assert missing_chapters == []
 
 
-def test_entity_database_has_missing_chapters_with_tracked_entities(mock_entity_db, manga_request_id, tmp_path):
-    mock_entity_db.entity_tracked.add(manga_request_id)
+def test_entity_database_has_missing_chapters_with_monitored_entities(mock_entity_db, tmp_path):
     missing_chapters = mock_entity_db.get_missing_chapters(str(tmp_path))
     assert [chapter_id for (chapter_id, _) in missing_chapters] == [
         "831b12b8-2d0e-4397-8719-1efee4c32f40",
@@ -647,7 +595,6 @@ def test_entity_database_has_missing_chapters_with_tracked_entities(mock_entity_
 
 def test_entity_database_calls_downloads_for_missing_chapters(mock_entity_db, manga_request_id, manga_name, tmp_path):
     (tmp_path / library.series_folder_name(manga_name, manga_request_id)).mkdir()
-    mock_entity_db.entity_tracked.add(manga_request_id)
     mock_entity_db.download_chapter = mock.MagicMock()
     mock_entity_db.download_missing_chapters(str(tmp_path))
     assert mock_entity_db.download_chapter.call_count == 4
@@ -665,12 +612,14 @@ def test_refresh(
     mock_update_manga_entity_id,
     mock_update_manga_entity_id_metadata_and_find_updated_ids,
 ):
+    """Only monitored series are checked; a cached series that is not monitored is left alone."""
     mock_metadata = mock.MagicMock()
-    mock_metadata.keys.return_value = ["entity1", "entity2"]
+    mock_metadata.keys.return_value = ["entity1", "entity2", "not-monitored"]
     mock_update_manga_entity_id_metadata_and_find_updated_ids.return_value = ["entity1", "entity2"]
 
     entity_db = EntityDB(root_path="mock_path")
     entity_db.metadata = mock_metadata
+    entity_db.monitored = {"entity2": MonitoredSeries(), "entity1": MonitoredSeries()}
 
     storage_path = "mock_storage_path"
     entity_db.refresh(storage_path)
@@ -702,7 +651,6 @@ def test_update_manga_entity_id_metadata_and_find_updated_ids_with_updated_metad
 
     simple_mock_entity_db.metadata = mock_metadata
     simple_mock_entity_db.chapters = mock_chapters
-    simple_mock_entity_db.entity_chapter_plugin = {}
 
     # Call the method being tested
     updated_ids = simple_mock_entity_db.update_manga_entity_id_metadata_and_find_updated_ids([manga_request_id])
@@ -732,9 +680,7 @@ def test_update_manga_entity_id_metadata_and_find_updated_ids_with_updated_chapt
 
     simple_mock_entity_db.metadata = mock_metadata
     simple_mock_entity_db.chapters = mock_chapters
-    simple_mock_entity_db.entity_chapter_plugin = {
-        manga_request_id: {"plugin_type": "mdx", "plugin_id": manga_request_id}
-    }
+    simple_mock_entity_db.monitored = {manga_request_id: MonitoredSeries(plugin_type="mdx", plugin_id=manga_request_id)}
 
     # Call the method being tested
     updated_ids = simple_mock_entity_db.update_manga_entity_id_metadata_and_find_updated_ids([manga_request_id])
@@ -761,7 +707,6 @@ def test_update_manga_entity_id_metadata_and_find_updated_ids_with_no_updates(si
 
     simple_mock_entity_db.metadata = mock_metadata
     simple_mock_entity_db.chapters = mock_chapters
-    simple_mock_entity_db.entity_chapter_plugin = {}
 
     # Call the method being tested
     updated_ids = simple_mock_entity_db.update_manga_entity_id_metadata_and_find_updated_ids([manga_request_id])
@@ -829,15 +774,11 @@ def test_update_manga_entity_id_metadata_and_find_updated_ids_with_multiple_enti
     simple_mock_entity_db.metadata = mock_metadata
     simple_mock_entity_db.chapters = mock_chapters
     # Entity3 and entity4 have chapter plugins
-    simple_mock_entity_db.entity_chapter_plugin = {
-        entity_id3: {"plugin_type": "wbc", "plugin_id": entity_id3},
-        entity_id4: {"plugin_type": "wbc", "plugin_id": entity_id4},
-    }
-    simple_mock_entity_db.entity_names = {
-        entity_id1: "Entity 1",
-        entity_id2: "Entity 2",
-        entity_id3: "Entity 3",
-        entity_id4: "Entity 4",
+    simple_mock_entity_db.monitored = {
+        entity_id1: MonitoredSeries(),
+        entity_id2: MonitoredSeries(),
+        entity_id3: MonitoredSeries(plugin_type="wbc", plugin_id=entity_id3),
+        entity_id4: MonitoredSeries(plugin_type="wbc", plugin_id=entity_id4),
     }
 
     # Call the method being tested with batch_size=2 to test batch processing
@@ -867,10 +808,10 @@ def test_update_manga_entity_id_metadata_and_find_updated_ids_with_multiple_enti
 
 @pytest.fixture
 def two_series_db(simple_mock_entity_db):
-    simple_mock_entity_db.entity_names = {"a": "Series A", "b": "Series B"}
-    simple_mock_entity_db.entity_map = {"Series A": "a", "Series B": "b"}
-    simple_mock_entity_db.entity_chapter_plugin = {"a": {"plugin_type": "x"}, "b": {"plugin_type": "x"}}
+    simple_mock_entity_db.monitored = {"a": MonitoredSeries(plugin_type="x"), "b": MonitoredSeries(plugin_type="x")}
     simple_mock_entity_db.metadata = mock.MagicMock()
+    titles = {"a": "Series A", "b": "Series B"}
+    simple_mock_entity_db.metadata.__getitem__.side_effect = lambda entity_id: mock.MagicMock(title=titles[entity_id])
     simple_mock_entity_db.metadata.to_hash.return_value = "same"
     simple_mock_entity_db.chapters = mock.MagicMock()
     simple_mock_entity_db.chapters.to_hash.return_value = "same"
@@ -940,14 +881,14 @@ def test_download_chapter_catches_non_oserror_and_cleans_up(mock_entity_db, mang
     mock_entity_db.download_chapter(manga_request_id, chapter_item, str(tmp_path))
 
     assert mock_entity_db.refresh_failures == {"chapter download": 1}
-    manga_name = next(name for name, id in mock_entity_db.entity_map.items() if id == manga_request_id)
-    manga_dir = tmp_path / library.series_folder_name(manga_name, manga_request_id)
+    title = mock_entity_db.metadata[manga_request_id].title
+    manga_dir = tmp_path / library.series_folder_name(title, manga_request_id)
     assert list(manga_dir.iterdir()) == []
 
 
 def test_download_chapter_unknown_series_raises_for_caller(mock_entity_db, tmp_path):
     chapter_item = mock.MagicMock(entity_id="c1")
-    with pytest.raises(ValueError, match="not in the database"):
+    with pytest.raises(ValueError, match="has no metadata"):
         mock_entity_db.download_chapter("unknown", chapter_item, str(tmp_path))
 
 

@@ -30,7 +30,6 @@ def mock_scanner():
     """Create a mock scanner object."""
     scanner = MagicMock()
     scanner.entity_database = MagicMock()
-    scanner.entity_database.entity_map = {"test_series": "test_id"}
     scanner.entity_database.chapters = MagicMock()
     scanner.entity_database.chapters.database = {}
     return scanner
@@ -151,25 +150,21 @@ class TestScannerOperations:
             entity_name="Test Series",
             entity_id="test_id",
             backend={"key": "value"},
-            enable_tracking=True,
             only_new_chapters=True,
         )
-        mock_scanner.entity_database.add_entity.assert_called_once_with(
-            "Test Series",
+        mock_scanner.entity_database.monitor_series.assert_called_once_with(
             "test_id",
-            manga_name=None,
+            "Test Series",
             backend={"key": "value"},
-            update=True,
-            track=True,
             only_new_chapters=True,
             storage_path=mock_scanner.storage_path,
         )
 
     @patch("cbz_tagger.web.api.scanner")
-    def test_delete_series_operation(self, mock_scanner):
-        """Test delete series operation."""
-        api.delete_series_operation("entity_id", "Entity Name")
-        mock_scanner.entity_database.delete_entity_id.assert_called_once_with("entity_id", "Entity Name")
+    def test_archive_series_operation(self, mock_scanner):
+        """Test archive series operation."""
+        api.archive_series_operation("entity_id")
+        mock_scanner.entity_database.archive_series.assert_called_once_with("entity_id")
 
     @patch("cbz_tagger.web.api.scanner")
     def test_set_skipped_operation(self, mock_scanner):
@@ -248,14 +243,6 @@ class TestScannerOperations:
         assert result == []
 
     @patch("cbz_tagger.web.api.scanner")
-    def test_get_series_list_operation(self, mock_scanner):
-        """Test get series list operation."""
-        mock_scanner.entity_database.entity_map.items.return_value = [("Series1", "id1"), ("Series2", "id2")]
-        result = api.get_series_list_operation()
-        mock_scanner.reload_scanner.assert_called_once()
-        assert result == [("Series1", "id1"), ("Series2", "id2")]
-
-    @patch("cbz_tagger.web.api.scanner")
     def test_get_chapters_operation(self, mock_scanner):
         """Test get chapters operation reads chapter states against storage."""
         states = [{"number": 1.0, "chapter_number": "1", "state": "on_disk"}]
@@ -321,7 +308,6 @@ class TestAPIEndpoints:
                 "name": "Series1",
                 "name_link": "https://example.com/title/id1",
                 "status": "ongoing",
-                "tracked": True,
                 "latest_chapter": "11",
                 "latest_chapter_date": "2021-07-13T08:28:01+00:00",
                 "metadata_updated": "2022-12-31T11:57:41+00:00",
@@ -335,19 +321,7 @@ class TestAPIEndpoints:
         assert "series" in data
         assert data["series"][0]["entity_id"] == "id1"
         assert data["series"][0]["status"] == "ongoing"
-        assert data["series"][0]["tracked"] is True
-
-    @patch("cbz_tagger.web.api.scanner")
-    def test_get_series_list_endpoint(self, mock_scanner, reset_app_state, client):
-        """Test GET /api/scanner/series endpoint."""
-        mock_scanner.entity_database.entity_map.items.return_value = [("Series1", "id1"), ("Series2", "id2")]
-        response = client.get("/api/scanner/series")
-        assert response.status_code == 200
-        data = response.json()
-        assert "series" in data
-        assert len(data["series"]) == 2
-        assert data["series"][0] == {"name": "Series1", "entity_id": "id1"}
-        assert data["series"][1] == {"name": "Series2", "entity_id": "id2"}
+        assert "tracked" not in data["series"][0]
 
     @patch("cbz_tagger.web.api.scanner")
     def test_get_series_chapters_endpoint(self, mock_scanner, reset_app_state, client):
@@ -412,8 +386,7 @@ class TestAPIEndpoints:
             "entity_name": "New Series",
             "entity_id": "new_id",
             "backend": {"key": "value"},
-            "enable_tracking": True,
-            "mark_all_tracked": False,
+            "only_new_chapters": False,
         }
         response = client.post("/api/scanner/add-series", json=request_data)
         assert response.status_code == 200
@@ -435,14 +408,12 @@ class TestAPIEndpoints:
         assert "message" in data
 
     @patch("cbz_tagger.web.api.scanner")
-    def test_delete_series_endpoint(self, mock_scanner, reset_app_state, client):
-        """Test DELETE /api/scanner/series/{entity_id} endpoint."""
-        response = client.delete("/api/scanner/series/test_id?entity_name=Test%20Series")
+    def test_archive_series_endpoint(self, mock_scanner, reset_app_state, client):
+        """Test DELETE /api/scanner/series/{entity_id} archives the series."""
+        response = client.delete("/api/scanner/series/test_id")
         assert response.status_code == 200
-        data = response.json()
-        assert "message" in data
-        assert "Test Series" in data["message"]
-        assert "deleted successfully" in data["message"]
+        assert "archived successfully" in response.json()["message"]
+        mock_scanner.entity_database.archive_series.assert_called_once_with("test_id")
 
     @patch("cbz_tagger.web.api.scanner")
     def test_set_series_skipped_endpoint(self, mock_scanner, reset_app_state, client):
@@ -581,13 +552,11 @@ class TestPydanticModels:
             entity_name="Test Series",
             entity_id="test_id",
             backend={"key": "value"},
-            enable_tracking=False,
             only_new_chapters=True,
         )
         assert request.entity_name == "Test Series"
         assert request.entity_id == "test_id"
         assert request.backend == {"key": "value"}
-        assert request.enable_tracking is False
         assert request.only_new_chapters is True
 
     def test_add_series_request_minimal(self):
@@ -596,7 +565,6 @@ class TestPydanticModels:
         assert request.entity_name == "Test"
         assert request.entity_id == "id"
         assert request.backend is None
-        assert request.enable_tracking is True
         assert request.only_new_chapters is False
 
     def test_series_search_result(self):

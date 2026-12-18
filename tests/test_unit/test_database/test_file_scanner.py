@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
+from cbz_tagger.database.entity_db import MonitoredSeries
 from cbz_tagger.database.file_scanner import FileScanner
 
 
@@ -13,8 +14,9 @@ def scanner(mock_entity_db):
     return obj
 
 
-def test_run_without_tracked_entities(scanner):
+def test_run_without_monitored_entities(scanner):
     scanner.entity_database.refresh = mock.MagicMock()
+    scanner.entity_database.monitored = {}
     with patch("cbz_tagger.database.entity_db.EntityDB.load", return_value=scanner.entity_database) as mock_load:
         scanner.run()
 
@@ -22,9 +24,9 @@ def test_run_without_tracked_entities(scanner):
     scanner.entity_database.refresh.assert_not_called()
 
 
-def test_run_with_tracked_entities(scanner):
+def test_run_with_monitored_entities(scanner):
     scanner.entity_database.refresh = mock.MagicMock()
-    scanner.entity_database.entity_tracked.add("series name")
+    scanner.entity_database.monitored = {"series-id": MonitoredSeries()}
     with patch("cbz_tagger.database.entity_db.EntityDB.load", return_value=scanner.entity_database) as mock_load:
         scanner.run()
 
@@ -32,9 +34,7 @@ def test_run_with_tracked_entities(scanner):
     scanner.entity_database.refresh.assert_called_once_with(scanner.storage_path)
 
 
-def test_every_load_seeds_skipped_chapters_against_storage(scanner):
-    with patch("cbz_tagger.database.entity_db.EntityDB.load", return_value=scanner.entity_database):
-        scanner.entity_database.seed_skipped = mock.MagicMock()
-        scanner.reload_scanner()
-
-    scanner.entity_database.seed_skipped.assert_called_once_with("/storage_path")
+def test_to_state_reads_folder_titles_from_storage(scanner):
+    scanner.entity_database.to_state = mock.MagicMock(return_value=[])
+    assert scanner.to_state() == []
+    scanner.entity_database.to_state.assert_called_once_with("/storage_path")

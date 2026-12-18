@@ -29,7 +29,6 @@ const SERIES = [
     name: 'Alpha Manga',
     name_link: 'https://example.com/title/alpha-id',
     status: 'ongoing',
-    tracked: true,
     latest_chapter: '10',
     latest_chapter_date: daysAgo(10),
     metadata_updated: daysAgo(10),
@@ -41,7 +40,6 @@ const SERIES = [
     name: 'Beta Manga',
     name_link: 'https://example.com/title/beta-id',
     status: 'hiatus',
-    tracked: false,
     latest_chapter: '5',
     latest_chapter_date: daysAgo(100),
     metadata_updated: daysAgo(100),
@@ -53,7 +51,6 @@ const SERIES = [
     name: 'Gamma Manga',
     name_link: 'https://example.com/title/gamma-id',
     status: 'completed',
-    tracked: true,
     latest_chapter: '50',
     latest_chapter_date: daysAgo(200),
     metadata_updated: daysAgo(200),
@@ -65,7 +62,6 @@ const SERIES = [
     name: 'Delta Manga',
     name_link: 'https://example.com/title/delta-id',
     status: 'ongoing',
-    tracked: false,
     latest_chapter: null,
     latest_chapter_date: null,
     metadata_updated: null,
@@ -77,7 +73,6 @@ const SERIES = [
     name: 'Echo Manga',
     name_link: 'https://example.com/title/echo-id',
     status: 'ongoing',
-    tracked: true,
     latest_chapter: '1',
     latest_chapter_date: daysAgo(1),
     metadata_updated: daysAgo(1),
@@ -138,7 +133,7 @@ describe('SeriesPage', () => {
     mockSeries([])
     renderWithClient()
 
-    expect(await screen.findByText('No series tracked')).toBeInTheDocument()
+    expect(await screen.findByText('No series monitored')).toBeInTheDocument()
   })
 
   it('filters rows by name search', async () => {
@@ -167,20 +162,6 @@ describe('SeriesPage', () => {
     expect(screen.getByText('Beta Manga')).toBeInTheDocument()
     expect(screen.queryByText('Alpha Manga')).not.toBeInTheDocument()
     expect(screen.queryByText('Gamma Manga')).not.toBeInTheDocument()
-  })
-
-  it('narrows by tracked state', async () => {
-    mockSeries()
-    const user = userEvent.setup()
-    renderWithClient()
-
-    await screen.findByText('Alpha Manga')
-    await user.click(screen.getByLabelText('Tracked'))
-    await user.click(await screen.findByRole('option', { name: 'Untracked' }))
-
-    expect(screen.getByText('Beta Manga')).toBeInTheDocument()
-    expect(screen.getByText('Delta Manga')).toBeInTheDocument()
-    expect(screen.queryByText('Alpha Manga')).not.toBeInTheDocument()
   })
 
   it('narrows by plugin', async () => {
@@ -305,11 +286,11 @@ describe('SeriesPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('deletes a series after confirming', async () => {
+  it('archives a series after confirming', async () => {
     mockSeries()
     server.use(
       http.delete('*/api/scanner/series/alpha-id', () =>
-        HttpResponse.json({ message: 'Series deleted successfully' }),
+        HttpResponse.json({ message: 'Series archived successfully' }),
       ),
     )
     const user = userEvent.setup()
@@ -317,31 +298,29 @@ describe('SeriesPage', () => {
 
     await screen.findByText('Alpha Manga')
     await openRowMenu(user, 'Alpha Manga')
-    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive' }))
 
-    expect(await screen.findByText('Delete Alpha Manga?')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText('Archive Alpha Manga?')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Archive' }))
 
-    expect(
-      await screen.findByText('Removed Alpha Manga from the database'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('Archived Alpha Manga')).toBeInTheDocument()
   })
 
-  it('cancels the delete confirmation without calling the API', async () => {
+  it('cancels the archive confirmation without calling the API', async () => {
     mockSeries()
     const user = userEvent.setup()
     renderWithClient()
 
     await screen.findByText('Alpha Manga')
     await openRowMenu(user, 'Alpha Manga')
-    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive' }))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    expect(screen.queryByText('Delete Alpha Manga?')).not.toBeInTheDocument()
+    expect(screen.queryByText('Archive Alpha Manga?')).not.toBeInTheDocument()
     expect(screen.getByText('Alpha Manga')).toBeInTheDocument()
   })
 
-  it('shows a busy message when deleting while the scanner is locked', async () => {
+  it('shows a busy message when archiving while the scanner is locked', async () => {
     mockSeries()
     server.use(
       http.delete('*/api/scanner/series/alpha-id', () =>
@@ -356,8 +335,8 @@ describe('SeriesPage', () => {
 
     await screen.findByText('Alpha Manga')
     await openRowMenu(user, 'Alpha Manga')
-    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
-    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive' }))
+    await user.click(screen.getByRole('button', { name: 'Archive' }))
 
     expect(
       await screen.findByText('Scanner is busy. Please wait and try again.'),

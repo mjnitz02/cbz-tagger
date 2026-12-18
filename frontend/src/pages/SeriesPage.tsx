@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertDialog } from 'radix-ui'
 import {
+  Archive,
   ChevronDown,
   ChevronRight,
   Download,
@@ -9,7 +10,6 @@ import {
   RotateCw,
   Settings2,
   Sparkles,
-  Trash2,
 } from 'lucide-react'
 import {
   Select,
@@ -37,7 +37,6 @@ import type { components } from '@/lib/api-schema'
 
 type SeriesStateItem = components['schemas']['SeriesStateItem']
 type SortMode = 'name' | 'recent' | 'stalest'
-type TrackedFilter = 'all' | 'tracked' | 'untracked'
 
 const BUSY_MESSAGE = 'Scanner is busy. Please wait and try again.'
 
@@ -83,27 +82,6 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
-function TrackedBadge({ tracked }: { tracked: boolean }) {
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
-        tracked
-          ? 'bg-green-500/15 text-green-400'
-          : 'bg-zinc-500/15 text-zinc-400',
-      )}
-    >
-      <span
-        className={cn(
-          'size-1.5 rounded-full',
-          tracked ? 'bg-green-400' : 'bg-zinc-500',
-        )}
-      />
-      {tracked ? 'Tracked' : 'Untracked'}
-    </span>
-  )
-}
-
 function isAttention(row: SeriesStateItem): boolean {
   if (row.status !== 'ongoing' && row.status !== 'hiatus') return false
   return (
@@ -143,12 +121,13 @@ function sortSeries(
 function SeriesPage() {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<Set<string>>(new Set())
-  const [trackedFilter, setTrackedFilter] = useState<TrackedFilter>('all')
   const [pluginFilter, setPluginFilter] = useState<string>('all')
   const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false)
   const [sortMode, setSortMode] = useState<SortMode>('name')
   const [openId, setOpenId] = useState<string | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<SeriesStateItem | null>(null)
+  const [archiveTarget, setArchiveTarget] = useState<SeriesStateItem | null>(
+    null,
+  )
   const [manageTarget, setManageTarget] = useState<SeriesStateItem | null>(null)
   const [statusMessage, setStatusMessage] = useState<string>()
   const [configOpen, setConfigOpen] = useState(false)
@@ -193,16 +172,11 @@ function SeriesPage() {
     },
   })
 
-  const deleteSeries = useMutation({
+  const archiveSeries = useMutation({
     mutationFn: async (target: SeriesStateItem) => {
       const { response } = await apiClient.DELETE(
         '/api/scanner/series/{entity_id}',
-        {
-          params: {
-            path: { entity_id: target.entity_id },
-            query: { entity_name: target.name },
-          },
-        },
+        { params: { path: { entity_id: target.entity_id } } },
       )
       return response
     },
@@ -211,8 +185,8 @@ function SeriesPage() {
         setStatusMessage(BUSY_MESSAGE)
         return
       }
-      setStatusMessage(`Removed ${target.name} from the database`)
-      setDeleteTarget(null)
+      setStatusMessage(`Archived ${target.name}`)
+      setArchiveTarget(null)
       queryClient.invalidateQueries({ queryKey: ['series-state'] })
     },
   })
@@ -255,30 +229,13 @@ function SeriesPage() {
         searchTerm === '' || row.name.toLowerCase().includes(searchTerm)
       const matchesStatus =
         statusFilter.size === 0 || statusFilter.has(row.status)
-      const matchesTracked =
-        trackedFilter === 'all' ||
-        (trackedFilter === 'tracked' ? row.tracked : !row.tracked)
       const matchesPlugin =
         pluginFilter === 'all' || row.plugin === pluginFilter
       const matchesAttention = !needsAttentionOnly || isAttention(row)
-      return (
-        matchesSearch &&
-        matchesStatus &&
-        matchesTracked &&
-        matchesPlugin &&
-        matchesAttention
-      )
+      return matchesSearch && matchesStatus && matchesPlugin && matchesAttention
     })
     return sortSeries(filtered, sortMode)
-  }, [
-    series,
-    search,
-    statusFilter,
-    trackedFilter,
-    pluginFilter,
-    needsAttentionOnly,
-    sortMode,
-  ])
+  }, [series, search, statusFilter, pluginFilter, needsAttentionOnly, sortMode])
 
   function toggleStatus(status: string) {
     setStatusFilter((prev) => {
@@ -397,28 +354,6 @@ function SeriesPage() {
 
         <div className="flex flex-col gap-1.5">
           <label
-            htmlFor="tracked-filter"
-            className="text-xs text-muted-foreground"
-          >
-            Tracked
-          </label>
-          <Select
-            value={trackedFilter}
-            onValueChange={(value) => setTrackedFilter(value as TrackedFilter)}
-          >
-            <SelectTrigger id="tracked-filter" className="w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All</SelectItem>
-              <SelectItem value="tracked">Tracked</SelectItem>
-              <SelectItem value="untracked">Untracked</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <label
             htmlFor="plugin-filter"
             className="text-xs text-muted-foreground"
           >
@@ -471,7 +406,7 @@ function SeriesPage() {
       {isLoading && <p>Loading...</p>}
       {error && <p className="text-destructive">Failed to load series.</p>}
       {data && visibleSeries.length === 0 && (
-        <p className="text-muted-foreground">No series tracked</p>
+        <p className="text-muted-foreground">No series monitored</p>
       )}
       {statusMessage && (
         <p className="text-sm text-muted-foreground">{statusMessage}</p>
@@ -484,7 +419,6 @@ function SeriesPage() {
               <th className="w-8 py-2" />
               <th className="py-2 pr-4">Name</th>
               <th className="py-2 pr-4">Status</th>
-              <th className="hidden py-2 pr-4 md:table-cell">Tracked</th>
               <th className="hidden py-2 pr-4 md:table-cell">Chapter</th>
               <th className="py-2 pr-4">Last updated</th>
               <th className="w-8 py-2" />
@@ -530,9 +464,6 @@ function SeriesPage() {
                       <StatusBadge status={row.status} />
                     </td>
                     <td className="hidden py-2 pr-4 md:table-cell">
-                      <TrackedBadge tracked={row.tracked} />
-                    </td>
-                    <td className="hidden py-2 pr-4 md:table-cell">
                       {row.latest_chapter ?? '—'}
                     </td>
                     <td
@@ -562,10 +493,10 @@ function SeriesPage() {
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
                             variant="destructive"
-                            onSelect={() => setDeleteTarget(row)}
+                            onSelect={() => setArchiveTarget(row)}
                           >
-                            <Trash2 className="size-4" />
-                            Delete
+                            <Archive className="size-4" />
+                            Archive
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -573,16 +504,8 @@ function SeriesPage() {
                   </tr>
                   {expanded && (
                     <tr className="border-border border-b bg-muted/30">
-                      <td colSpan={7} className="p-4">
+                      <td colSpan={6} className="p-4">
                         <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-4">
-                          <div className="md:hidden">
-                            <dt className="text-xs text-muted-foreground">
-                              Tracked
-                            </dt>
-                            <dd>
-                              <TrackedBadge tracked={row.tracked} />
-                            </dd>
-                          </div>
                           <div className="md:hidden">
                             <dt className="text-xs text-muted-foreground">
                               Chapter
@@ -640,20 +563,21 @@ function SeriesPage() {
       )}
 
       <AlertDialog.Root
-        open={deleteTarget !== null}
+        open={archiveTarget !== null}
         onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null)
+          if (!open) setArchiveTarget(null)
         }}
       >
         <AlertDialog.Portal>
           <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out data-[state=open]:fade-in" />
           <AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 w-full max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-card p-6 shadow-xl duration-200 data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:fade-out data-[state=open]:fade-in">
             <AlertDialog.Title className="text-lg font-medium">
-              Delete {deleteTarget?.name}?
+              Archive {archiveTarget?.name}?
             </AlertDialog.Title>
             <AlertDialog.Description className="mt-2 text-sm text-muted-foreground">
-              This removes the series and its tracked chapters from the
-              database. This cannot be undone.
+              It stops being refreshed and nothing more downloads. Its files
+              stay on disk. Its plugin, skipped chapters and cached metadata are
+              dropped, so monitoring it again from Add Series starts fresh.
             </AlertDialog.Description>
             <div className="mt-6 flex justify-end gap-2">
               <AlertDialog.Cancel asChild>
@@ -661,12 +585,12 @@ function SeriesPage() {
               </AlertDialog.Cancel>
               <Button
                 variant="destructive"
-                disabled={deleteSeries.isPending}
+                disabled={archiveSeries.isPending}
                 onClick={() =>
-                  deleteTarget && deleteSeries.mutate(deleteTarget)
+                  archiveTarget && archiveSeries.mutate(archiveTarget)
                 }
               >
-                Delete
+                Archive
               </Button>
             </div>
           </AlertDialog.Content>

@@ -84,26 +84,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/scanner/series": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Series List
-         * @description Get the list of all series.
-         */
-        get: operations["get_series_list_api_scanner_series_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/scanner/series/{entity_id}/chapters": {
         parameters: {
             query?: never;
@@ -175,10 +155,10 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete Series
-         * @description Delete a series from the scanner.
+         * Archive Series
+         * @description Archive a series: stop monitoring it and drop its cached data. Its files stay on disk.
          */
-        delete: operations["delete_series_api_scanner_series__entity_id__delete"];
+        delete: operations["archive_series_api_scanner_series__entity_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -359,11 +339,6 @@ export interface components {
                 [key: string]: string;
             } | null;
             /**
-             * Enable Tracking
-             * @default true
-             */
-            enable_tracking: boolean;
-            /**
              * Only New Chapters
              * @default false
              */
@@ -456,11 +431,6 @@ export interface components {
             /** Results */
             results: components["schemas"]["SeriesSearchResult"][];
         };
-        /** SeriesListResponse */
-        SeriesListResponse: {
-            /** Series */
-            series: components["schemas"]["SeriesSummary"][];
-        };
         /** SeriesSearchResult */
         SeriesSearchResult: {
             /** Entity Id */
@@ -488,8 +458,6 @@ export interface components {
             name_link: string;
             /** Status */
             status: string;
-            /** Tracked */
-            tracked: boolean;
             /** Latest Chapter */
             latest_chapter: string | null;
             /** Latest Chapter Date */
@@ -505,13 +473,6 @@ export interface components {
         SeriesStateResponse: {
             /** Series */
             series: components["schemas"]["SeriesStateItem"][];
-        };
-        /** SeriesSummary */
-        SeriesSummary: {
-            /** Name */
-            name: string;
-            /** Entity Id */
-            entity_id: string;
         };
         /** SetSkippedRequest */
         SetSkippedRequest: {
@@ -620,26 +581,6 @@ export interface operations {
             };
         };
     };
-    get_series_list_api_scanner_series_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SeriesListResponse"];
-                };
-            };
-        };
-    };
     get_series_chapters_api_scanner_series__entity_id__chapters_get: {
         parameters: {
             query?: never;
@@ -735,11 +676,9 @@ export interface operations {
             };
         };
     };
-    delete_series_api_scanner_series__entity_id__delete: {
+    archive_series_api_scanner_series__entity_id__delete: {
         parameters: {
-            query: {
-                entity_name: string;
-            };
+            query?: never;
             header?: never;
             path: {
                 entity_id: string;

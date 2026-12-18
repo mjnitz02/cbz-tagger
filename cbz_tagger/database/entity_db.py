@@ -1,11 +1,11 @@
 import json
 import logging
 import os
-import re
 import shutil
 import sys
 from collections import Counter
-from collections import defaultdict
+from dataclasses import dataclass
+from dataclasses import field
 from typing import Any
 from xml.dom import minidom
 from xml.etree import ElementTree
@@ -25,17 +25,75 @@ from cbz_tagger.database.volume_entity_db import VolumeEntityDB
 
 logger = logging.getLogger()
 
+CATALOG_FILE = "entity_db.json"
+V6_BACKUP_FILE = "entity_db.v6.json"
+
+
+@dataclass
+class MonitoredSeries:
+    """A series the app keeps up to date: its chapter plugin, when not the default, and the chapters not to download."""
+
+    plugin_type: str | None = None
+    plugin_id: str | None = None
+    skipped: set[float] = field(default_factory=set)
+
+    @property
+    def chapter_plugin(self) -> dict[str, str]:
+        """Keyword arguments for fetching the chapter list. Empty for the default plugin."""
+        if self.plugin_type is None:
+            return {}
+        plugin = {"plugin_type": self.plugin_type}
+        if self.plugin_id is not None:
+            plugin["plugin_id"] = self.plugin_id
+        return plugin
+
+    def to_json(self) -> dict[str, Any]:
+        content: dict[str, Any] = {**self.chapter_plugin}
+        if self.skipped:
+            content["skipped"] = sorted(self.skipped)
+        return content
+
+    @classmethod
+    def from_json(cls, content: dict[str, Any]) -> "MonitoredSeries":
+        return cls(
+            plugin_type=content.get("plugin_type"),
+            plugin_id=content.get("plugin_id"),
+            skipped={float(number) for number in content.get("skipped", [])},
+        )
+
+
+def migrate_v6_catalog(content: dict[str, Any]) -> dict[str, Any]:
+    """Reshape a 6.x catalog for 7.0: tracked series become `monitored`, and the name maps and download records go.
+
+    Only a catalog that 6.2 has already run against can be migrated, because 6.2 is what set up skipped chapters from
+    the download records. Earlier catalogs are refused rather than migrated.
+    """
+    if "entity_skipped" not in content:
+        raise RuntimeError(
+            "This catalog is from before cbz-tagger 6.2, which 7.0 cannot read. Run 6.2 against it once so it sets "
+            "up skipped chapters, then upgrade to 7.0."
+        )
+    plugins = content.get("entity_chapter_plugin", {})
+    skipped = content["entity_skipped"]
+    monitored = {}
+    for entity_id in content.get("entity_tracked", []):
+        plugin = plugins.get(entity_id, {})
+        monitored[entity_id] = MonitoredSeries(
+            plugin_type=plugin.get("plugin_type"),
+            plugin_id=plugin.get("plugin_id"),
+            skipped=set(skipped.get(entity_id, [])),
+        ).to_json()
+    retired = {"entity_map", "entity_names", "entity_downloads", "entity_tracked", "entity_chapter_plugin"}
+    migrated = {key: value for key, value in content.items() if key not in retired and key != "entity_skipped"}
+    migrated["monitored"] = monitored
+    return migrated
+
 
 class EntityDB:
     def __init__(
         self,
         root_path: str,
-        entity_map=None,
-        entity_names=None,
-        entity_downloads=None,
-        entity_tracked=None,
-        entity_chapter_plugin=None,
-        entity_skipped=None,
+        monitored: dict[str, MonitoredSeries] | None = None,
         metadata=None,
         covers=None,
         authors=None,
@@ -44,16 +102,11 @@ class EntityDB:
     ):
         self.root_path = root_path
 
-        self.entity_map: dict[str, str] = {} if entity_map is None else entity_map
-        self.entity_names: dict[str, str] = {} if entity_names is None else entity_names
-        self.entity_downloads = set() if entity_downloads is None else entity_downloads
-        self.entity_tracked = set() if entity_tracked is None else entity_tracked
-        self.entity_chapter_plugin: dict[str, Any] = {} if entity_chapter_plugin is None else entity_chapter_plugin
-        # Chapter numbers per series that the user does not want downloaded
-        self.entity_skipped: dict[str, set[float]] = {} if entity_skipped is None else entity_skipped
-        # True for a catalog saved before `entity_skipped` existed, until seed_skipped() has run against storage
-        self.needs_skip_seed = False
+        # Series kept up to date, by ID. A tagged folder in storage whose series is not here is archived: nothing
+        # about it is stored, and the folder is its only record.
+        self.monitored: dict[str, MonitoredSeries] = {} if monitored is None else monitored
 
+        # Cached from the metadata site, for monitored series only
         self.metadata: MetadataEntityDB = MetadataEntityDB() if metadata is None else metadata
         self.covers: CoverEntityDB = CoverEntityDB() if covers is None else covers
         self.authors: AuthorEntityDB = AuthorEntityDB() if authors is None else authors
@@ -76,25 +129,21 @@ class EntityDB:
         else:
             logger.exception(message, *args)
 
-    def __getitem__(self, manga_name) -> str | None:
-        return self.entity_map.get(manga_name)
-
-    def __len__(self):
-        return len(self.entity_map)
-
-    def keys(self):
-        return self.entity_map.keys()
-
     @property
     def image_db_path(self) -> str:
         return os.path.join(self.root_path, "images")
 
-    @property
-    def has_tracked_entities(self) -> bool:
-        return len(self.entity_tracked) > 0
+    def series_title(self, entity_id) -> str:
+        """The metadata title of a series, for logging."""
+        metadata = self.metadata[entity_id]
+        return (metadata.title if metadata else None) or "Unknown"
+
+    def chapter_plugin(self, entity_id) -> dict[str, str]:
+        series = self.monitored.get(entity_id)
+        return series.chapter_plugin if series else {}
 
     def save(self) -> None:
-        entity_db_path = os.path.join(self.root_path, "entity_db.json")
+        entity_db_path = os.path.join(self.root_path, CATALOG_FILE)
         entity_database_json = self.to_json()
 
         os.makedirs(self.root_path, exist_ok=True)
@@ -103,95 +152,56 @@ class EntityDB:
 
     def to_json(self):
         content = {
-            "entity_map": self.entity_map,
-            "entity_names": self.entity_names,
-            "entity_downloads": list(self.entity_downloads),
-            "entity_tracked": list(self.entity_tracked),
-            "entity_chapter_plugin": self.entity_chapter_plugin,
+            "monitored": {entity_id: series.to_json() for entity_id, series in self.monitored.items()},
             "metadata": self.metadata.to_json(),
             "covers": self.covers.to_json(),
             "authors": self.authors.to_json(),
             "volumes": self.volumes.to_json(),
             "chapters": self.chapters.to_json(),
         }
-        # Left out until seeded, so the seed still runs on a later load
-        if not self.needs_skip_seed:
-            content["entity_skipped"] = {
-                entity_id: sorted(numbers) for entity_id, numbers in self.entity_skipped.items() if numbers
-            }
         return json.dumps(content)
 
     @classmethod
     def load(cls, root_path) -> "EntityDB":
-        entity_db_path = os.path.join(root_path, "entity_db.json")
-        if os.path.exists(entity_db_path):
-            with open(entity_db_path, encoding="UTF-8") as read_file:
-                json_data = read_file.read()
-            return EntityDB.from_json(root_path, json_data)
-        return EntityDB(root_path)
+        """Load the catalog. A 6.x catalog is migrated once, after a copy of it is saved beside it."""
+        entity_db_path = os.path.join(root_path, CATALOG_FILE)
+        if not os.path.exists(entity_db_path):
+            return cls(root_path)
+        with open(entity_db_path, encoding="UTF-8") as read_file:
+            content = json.load(read_file)
+        if "monitored" in content:
+            return cls.from_content(root_path, content)
+
+        migrated = migrate_v6_catalog(content)
+        shutil.copyfile(entity_db_path, os.path.join(root_path, V6_BACKUP_FILE))
+        entity_db = cls.from_content(root_path, migrated)
+        # Series that were in the catalog without being tracked are now archived, and archived series are not cached
+        for entity_id in set(entity_db.metadata.keys()) - set(entity_db.monitored):
+            entity_db.drop_cached_series(entity_id)
+        entity_db.save()
+        logger.warning(
+            "Upgraded the catalog to the 7.0 format: %d monitored series. The previous catalog is saved as %s.",
+            len(entity_db.monitored),
+            V6_BACKUP_FILE,
+        )
+        return entity_db
 
     @classmethod
-    def from_json(cls, root_path, json_data):
-        content = json.loads(json_data)
-        entity_db = cls(
+    def from_json(cls, root_path, json_data) -> "EntityDB":
+        return cls.from_content(root_path, json.loads(json_data))
+
+    @classmethod
+    def from_content(cls, root_path, content: dict[str, Any]) -> "EntityDB":
+        return cls(
             root_path=root_path,
-            entity_map=content["entity_map"],
-            entity_names=content["entity_names"],
-            entity_downloads=set(tuple(item) for item in content.get("entity_downloads", [])),
-            entity_tracked=set(content.get("entity_tracked", [])),
-            entity_chapter_plugin=content.get("entity_chapter_plugin", {}),
-            entity_skipped={
-                entity_id: set(numbers) for entity_id, numbers in content.get("entity_skipped", {}).items()
+            monitored={
+                entity_id: MonitoredSeries.from_json(series) for entity_id, series in content["monitored"].items()
             },
             metadata=MetadataEntityDB.from_json(content["metadata"]),
             covers=CoverEntityDB.from_json(content["covers"]),
             authors=AuthorEntityDB.from_json(content["authors"]),
             volumes=VolumeEntityDB.from_json(content["volumes"]),
             chapters=ChapterEntityDB.from_json(content.get("chapters", "{}")),
-        )
-        entity_db.needs_skip_seed = "entity_skipped" not in content
-        return entity_db
-
-    def seed_skipped(self, storage_path) -> None:
-        """Fill `entity_skipped` once, for a catalog saved before it existed.
-
-        A chapter is skipped if the old download records list it but its number is not on disk. Those are the chapters
-        the old records kept from downloading again (most often the same chapter numbered differently by another
-        plugin), so the first refresh afterwards downloads what the old version would have: nothing new.
-
-        Does nothing until storage holds series folders: on an unmounted volume every recorded chapter would look
-        missing and be skipped for good.
-        """
-        if not self.needs_skip_seed:
-            return
-        if not library.has_tagged_folders(storage_path):
-            logger.error(
-                "Storage %s is missing or has no series folders. Skipped chapters are not set up yet.", storage_path
-            )
-            return
-
-        recorded = defaultdict(set)
-        for entity_id, chapter_id in self.entity_downloads:
-            recorded[entity_id].add(chapter_id)
-
-        for entity_id, chapter_items in self.chapters.database.items():
-            on_disk = library.chapter_numbers_on_disk(storage_path, entity_id)
-            numbers = {
-                number
-                for chapter_item in chapter_items
-                if chapter_item.entity_id in recorded[entity_id]
-                and (number := self.file_chapter_number(chapter_item)) is not None
-                and number not in on_disk
-            }
-            if numbers:
-                self.entity_skipped[entity_id] = numbers
-
-        self.needs_skip_seed = False
-        self.save()
-        logger.info(
-            "Set up skipped chapters from download records: %d chapters across %d series.",
-            sum(len(numbers) for numbers in self.entity_skipped.values()),
-            len(self.entity_skipped),
         )
 
     @staticmethod
@@ -201,22 +211,25 @@ class EntityDB:
             return None
         return float(chapter_item.padded_chapter_string)
 
-    def to_state(self):
+    def to_state(self, storage_path):
+        """A row per monitored series. The name is its folder's title, or the metadata title before it has a folder."""
+        folders = library.series_folders(storage_path)
         state = []
-        for entity_name, entity_id in self.entity_map.items():
+        for entity_id, series in self.monitored.items():
             entity_metadata = self.metadata[entity_id]
             if entity_metadata is None:
                 continue  # Skip entities without metadata
+            folder = folders.get(entity_id)
+            name = library.series_title_from_folder(folder) if folder else self.series_title(entity_id)
             latest_chapter = self.chapters.get_latest_chapter(entity_id)
-            plugin_type = self.entity_chapter_plugin.get(entity_id, {}).get("plugin_type", Plugins.DEFAULT)
-            plugin_id = self.entity_chapter_plugin.get(entity_id, {}).get("plugin_id", entity_id)
+            plugin_type = series.plugin_type or Plugins.DEFAULT
+            plugin_id = series.plugin_id or entity_id
             state.append(
                 {
                     "entity_id": entity_id,
-                    "name": entity_name,
+                    "name": name,
                     "name_link": f"{Plugins.TITLE_URLS[Plugins.DEFAULT]}{entity_id}",
                     "status": entity_metadata.status,
-                    "tracked": entity_id in self.entity_tracked,
                     "latest_chapter": latest_chapter.chapter_string if latest_chapter else None,
                     "latest_chapter_date": latest_chapter.updated_date if latest_chapter else None,
                     "metadata_updated": entity_metadata.updated,
@@ -227,67 +240,47 @@ class EntityDB:
         state = sorted(state, key=lambda d: str(d["name"]).lower())
         return state
 
-    def add_entity(
-        self,
-        entity_name,
-        entity_id,
-        manga_name=None,
-        backend=None,
-        update=True,
-        track=False,
-        only_new_chapters=False,
-        storage_path=None,
-    ):
-        if manga_name is None:
-            manga_name = self.clean_entity_name(entity_name)
+    def monitor_series(self, entity_id, title, backend=None, update=True, only_new_chapters=False, storage_path=None):
+        """Start keeping a series up to date. A series archived on disk keeps its folder, found by its ID.
 
-        if manga_name not in self.entity_map:
-            self.entity_map[manga_name] = entity_id
-            self.entity_names[entity_id] = self.clean_entity_name(entity_name)
-        else:
-            logger.warning("Entity %s (%s) already exists in the database.", manga_name, entity_id)
+        `title` names the folder when the series has none yet. The folder is created now: downloads refuse to run
+        against storage with no series folders in it, which would otherwise block the first download into a new,
+        empty library.
+        """
+        if entity_id in self.monitored:
+            logger.warning("Series %s (%s) is already monitored.", title, entity_id)
             return
 
-        if track:
-            if backend is not None:
-                self.entity_chapter_plugin[entity_id] = backend
-
+        backend = backend or {}
+        self.monitored[entity_id] = MonitoredSeries(
+            plugin_type=backend.get("plugin_type"), plugin_id=backend.get("plugin_id")
+        )
         if update:
             self.update_manga_entity_id(entity_id)
 
-        if track:
-            logger.info("Tracking: %s (%s)", entity_name, entity_id)
-            self.entity_tracked.add(entity_id)
-            if only_new_chapters:
-                logger.info(
-                    "Skipping existing chapters, only new chapters will download. %s (%s)", entity_name, entity_id
-                )
-                self.skip_chapters_not_on_disk(entity_id, storage_path)
-            # Create the series folder now: downloads refuse to run against storage with no series folders in it,
-            # which would otherwise block the first download into a new, empty library
-            if storage_path is not None and os.path.isdir(storage_path):
-                folder_name = library.series_folder(storage_path, entity_id, manga_name)
-                make_directory_with_ownership(os.path.join(storage_path, folder_name))
+        logger.info("Monitoring: %s (%s)", title, entity_id)
+        if only_new_chapters:
+            logger.info("Skipping existing chapters, only new chapters will download. %s (%s)", title, entity_id)
+            self.skip_chapters_not_on_disk(entity_id, storage_path)
+        if storage_path is not None and os.path.isdir(storage_path):
+            folder_name = library.series_folder(storage_path, entity_id, title)
+            make_directory_with_ownership(os.path.join(storage_path, folder_name))
 
         self.save()
 
-    def remove_entity_id_from_tracking(self, entity_id):
-        self.entity_tracked.discard(entity_id)
-        self.entity_chapter_plugin.pop(entity_id, None)
-        self.entity_skipped.pop(entity_id, None)
-        logger.warning("Removed %s from tracking.", entity_id)
+    def archive_series(self, entity_id):
+        """Stop keeping a series up to date. Its files stay on disk; its plugin, skips and cached data are dropped."""
+        self.monitored.pop(entity_id, None)
+        self.drop_cached_series(entity_id)
+        logger.warning("Archived %s.", entity_id)
         self.save()
 
-    def delete_entity_id(self, entity_id_to_remove, entity_name_to_remove):
-        self.remove_entity_id_from_tracking(entity_id_to_remove)
-        self.entity_map.pop(entity_name_to_remove, None)
-        self.entity_names.pop(entity_id_to_remove, None)
-        self.metadata.database.pop(entity_id_to_remove, None)
-        self.covers.database.pop(entity_id_to_remove, None)
-        self.volumes.database.pop(entity_id_to_remove, None)
-        self.chapters.database.pop(entity_id_to_remove, None)
-        logger.warning("Deleted entity from database %s (%s).", entity_name_to_remove, entity_id_to_remove)
-        self.save()
+    def drop_cached_series(self, entity_id):
+        """Forget what was fetched for a series. Its cover images go at the next orphaned-cover cleanup."""
+        self.metadata.database.pop(entity_id, None)
+        self.covers.database.pop(entity_id, None)
+        self.volumes.database.pop(entity_id, None)
+        self.chapters.database.pop(entity_id, None)
 
     def listed_chapter_numbers(self, entity_id) -> set[float]:
         numbers = (self.file_chapter_number(c) for c in (self.chapters[entity_id] or []))
@@ -296,30 +289,25 @@ class EntityDB:
     def skip_chapters_not_on_disk(self, entity_id, storage_path=None):
         """Skip every listed chapter that is not on disk, so only chapters released later download."""
         on_disk = library.chapter_numbers_on_disk(storage_path, entity_id) if storage_path else set()
-        to_skip = self.listed_chapter_numbers(entity_id) - on_disk
-        if to_skip:
-            self.entity_skipped.setdefault(entity_id, set()).update(to_skip)
+        self.monitored[entity_id].skipped |= self.listed_chapter_numbers(entity_id) - on_disk
 
     def set_skipped_chapters(self, entity_id, skipped_numbers):
-        """Set which listed chapters of a series are skipped, in a single save().
+        """Set which listed chapters of a monitored series are skipped, in a single save().
 
         Skips for numbers no longer in the chapter list are kept: the chapter may be listed again later.
         """
-        if self.needs_skip_seed:
-            raise OSError("Skipped chapters are not set up yet: the storage folder is missing or empty.")
+        series = self.monitored.get(entity_id)
+        if series is None:
+            raise ValueError(f"Series {entity_id} is not monitored")
         listed = self.listed_chapter_numbers(entity_id)
-        current = self.entity_skipped.get(entity_id, set())
-        updated = (current - listed) | ({float(n) for n in skipped_numbers} & listed)
-        if updated:
-            self.entity_skipped[entity_id] = updated
-        else:
-            self.entity_skipped.pop(entity_id, None)
+        series.skipped = (series.skipped - listed) | ({float(n) for n in skipped_numbers} & listed)
         self.save()
 
     def chapter_states(self, entity_id, storage_path) -> list[dict[str, Any]]:
         """Each listed chapter of a series and whether it is on disk, skipped or missing."""
         on_disk = library.chapter_numbers_on_disk(storage_path, entity_id)
-        skipped = self.entity_skipped.get(entity_id, set())
+        series = self.monitored.get(entity_id)
+        skipped = series.skipped if series else set()
         states = []
         for chapter_item in self.chapters[entity_id] or []:
             number = self.file_chapter_number(chapter_item)
@@ -359,7 +347,7 @@ class EntityDB:
             updated_metadata = self.metadata.to_hash(entity_id)
             metadata_changed = updated_metadata != previous_metadata.get(entity_id, "0")
             # Check if chapter uses plugin, always update when plugin present
-            chapter_plugin = self.entity_chapter_plugin.get(entity_id, {})
+            chapter_plugin = self.chapter_plugin(entity_id)
             if chapter_plugin or metadata_changed:
                 try:
                     self.chapters.update(entity_id, **chapter_plugin)
@@ -367,7 +355,7 @@ class EntityDB:
                     self.record_failure(
                         "chapter list",
                         "Could not update chapters for %s (%s)",
-                        self.entity_names.get(entity_id, "Unknown"),
+                        self.series_title(entity_id),
                         entity_id,
                     )
 
@@ -380,23 +368,21 @@ class EntityDB:
                 updated_chapters != previous_chapters.get(entity_id, "0")
             ):
                 updated_entity_ids.append(entity_id)
-                logger.debug("Updated metadata for %s: %s", self.entity_names.get(entity_id, "Unknown"), entity_id)
+                logger.debug("Updated metadata for %s: %s", self.series_title(entity_id), entity_id)
 
         return updated_entity_ids
 
     def update_manga_entity_id(self, entity_id, update_metadata=True):
-        manga_name = self.entity_names.get(entity_id)
         if entity_id is not None:
             try:
-                chapter_plugin = self.entity_chapter_plugin.get(entity_id, {})
-                logger.debug("Checking for updates %s: %s", manga_name, entity_id)
+                logger.debug("Checking for updates %s: %s", self.series_title(entity_id), entity_id)
 
                 if update_metadata:
                     self.metadata.update(entity_id)
-                    self.chapters.update(entity_id, **chapter_plugin)
+                    self.chapters.update(entity_id, **self.chapter_plugin(entity_id))
 
                 # Update the collections
-                logger.info("Updating %s: %s", manga_name, entity_id)
+                logger.info("Updating %s: %s", self.series_title(entity_id), entity_id)
                 self.volumes.update(entity_id)
                 self.covers.update(entity_id)
 
@@ -412,7 +398,9 @@ class EntityDB:
                 self.save()
 
             except Exception:
-                self.record_failure("series update", "Could not update %s (%s)", manga_name, entity_id)
+                self.record_failure(
+                    "series update", "Could not update %s (%s)", self.series_title(entity_id), entity_id
+                )
 
     def refresh(self, storage_path):
         """Run every refresh stage. Each unit of work inside a stage is isolated, and each
@@ -420,7 +408,7 @@ class EntityDB:
         logger.info("Refreshing database...")
         self.refresh_failures = Counter()
 
-        entity_ids = sorted(self.metadata.keys())
+        entity_ids = sorted(self.monitored)
         updated_entity_ids = self._run_stage(
             "checking for updates", self.update_manga_entity_id_metadata_and_find_updated_ids, entity_ids
         )
@@ -457,15 +445,16 @@ class EntityDB:
                 self.record_failure(
                     "cover download",
                     "Could not download covers for %s (%s)",
-                    self.entity_names.get(entity_id, "Unknown"),
+                    self.series_title(entity_id),
                     entity_id,
                 )
 
     def download_chapter(self, entity_id, chapter_item, storage_path):
-        manga_name = next((name for name, id in self.entity_map.items() if id == entity_id), None)
-        if manga_name is None:
-            raise ValueError(f"Series {entity_id} is not in the database")
-        folder_name = library.series_folder(storage_path, entity_id, manga_name)
+        metadata = self.metadata[entity_id]
+        if metadata is None:
+            raise ValueError(f"Series {entity_id} has no metadata")
+        # A monitored series' folder is created when it is added. This names a new one if it was removed since.
+        folder_name = library.series_folder(storage_path, entity_id, metadata.title or "")
         chapter_name = f"{library.series_title_from_folder(folder_name)} - Chapter {chapter_item.padded_chapter_string}"
 
         chapter_filepath = os.path.join(storage_path, folder_name, chapter_name)
@@ -473,7 +462,7 @@ class EntityDB:
         try:
             make_directory_with_ownership(chapter_filepath)
             # Build the chapter metadata files
-            self.build_chapter_metadata(manga_name, chapter_item, chapter_filepath)
+            self.build_chapter_metadata(entity_id, chapter_item, chapter_filepath)
 
             # Download the chapter images and write them to the folder
             self.chapters.download(entity_id, chapter_item.entity_id, chapter_filepath)
@@ -485,7 +474,7 @@ class EntityDB:
             set_file_ownership(f"{chapter_filepath}.cbz")
 
             # Update the mylar series.json file
-            mylar_series_json = self.to_mylar_series_json(manga_name)
+            mylar_series_json = self.to_mylar_series_json(entity_id)
             mylar_series_json_path = os.path.join(storage_path, folder_name, "series.json")
             with open(mylar_series_json_path, "w", encoding="utf-8") as json_file:
                 json_file.write(mylar_series_json)
@@ -506,14 +495,14 @@ class EntityDB:
             # Cleanup excess. ignore_errors so a folder that was never created cannot mask the real error
             shutil.rmtree(chapter_filepath, ignore_errors=True)
 
-    def build_chapter_metadata(self, manga_name, chapter_item, chapter_filepath):
+    def build_chapter_metadata(self, entity_id, chapter_item, chapter_filepath):
         # Write the comicinfo.xml file
-        entity_xml = self.to_xml_string(manga_name, chapter_item.chapter_string)
+        entity_xml = self.to_xml_string(entity_id, chapter_item.chapter_string)
         with open(os.path.join(chapter_filepath, "ComicInfo.xml"), "w", encoding="UTF-8") as write_file:
             write_file.write(entity_xml)
 
         # Write the cover image
-        cover_path = self.to_local_image_file(manga_name, chapter_item.chapter_string)
+        cover_path = self.to_local_image_file(entity_id, chapter_item.chapter_string)
         entity_image_path = os.path.join(str(self.image_db_path), str(cover_path))
         with open(os.path.join(chapter_filepath, "000_cover.jpg"), "wb") as write_file:
             with open(entity_image_path, "rb") as read_file:
@@ -527,18 +516,7 @@ class EntityDB:
                     raise OSError(f"Could not find file to add to CBZ: {cbz_file}")
                 zip_write.write(os.path.join(chapter_filepath, cbz_file), cbz_file)
 
-    @staticmethod
-    def clean_entity_name(entity_name):
-        entity_name = entity_name.replace("é", "e")
-        entity_name = re.sub(r"[^A-Za-z0-9 ']+", " ", entity_name)
-        entity_name = " ".join(entity_name.split())
-        return entity_name
-
-    def to_local_image_file(self, manga_name, chapter_number) -> str | None:
-        entity_id = self.entity_map.get(manga_name)
-        if entity_id is None:
-            return None
-
+    def to_local_image_file(self, entity_id, chapter_number) -> str | None:
         metadata = self.metadata[entity_id]
         if metadata is None:
             return None
@@ -554,11 +532,7 @@ class EntityDB:
         cover_entity = self.covers.get_cover_for_volume(entity_id, volume, metadata.cover_art_id)
         return cover_entity.local_filename if cover_entity else None
 
-    def to_xml_tree(self, manga_name, chapter_number) -> ElementTree.Element:
-        entity_id = self.entity_map.get(manga_name)
-        if entity_id is None:
-            raise ValueError(f"Could not find an entity for {manga_name}")
-
+    def to_xml_tree(self, entity_id, chapter_number) -> ElementTree.Element:
         metadata = self.metadata[entity_id]
         if metadata is None:
             raise ValueError(f"Could not find metadata for entity {entity_id}")
@@ -609,17 +583,13 @@ class EntityDB:
         assign("Web", f"https://{Urls.MDX}/title/{entity_id}")
         return root
 
-    def to_xml_string(self, manga_name, chapter_number) -> str:
-        root = self.to_xml_tree(manga_name, chapter_number)
+    def to_xml_string(self, entity_id, chapter_number) -> str:
+        root = self.to_xml_tree(entity_id, chapter_number)
         xmlstr = minidom.parseString(ElementTree.tostring(root)).toprettyxml()
         return xmlstr
 
-    def to_mylar_series_json(self, manga_name) -> str:
+    def to_mylar_series_json(self, entity_id) -> str:
         """Construct a Komga compatible series.json file"""
-        entity_id = self.entity_map.get(manga_name)
-        if entity_id is None:
-            raise ValueError(f"Could not find an entity for {manga_name}")
-
         metadata = self.metadata[entity_id]
         if metadata is None:
             raise ValueError(f"Could not find metadata for entity {entity_id}")
@@ -653,18 +623,16 @@ class EntityDB:
         return mylar_json
 
     def get_missing_chapters(self, storage_path):
-        """Listed chapters of tracked series that are neither on disk nor skipped."""
+        """Listed chapters of monitored series that are neither on disk nor skipped."""
         missing_chapters = []
-        for entity_id, chapter_items in self.chapters.database.items():
-            if entity_id not in self.entity_tracked:
-                continue
+        for entity_id, series in self.monitored.items():
             try:
                 have = library.chapter_numbers_on_disk(storage_path, entity_id)
             except Exception:
                 self.record_failure("series folder", "Could not read the folder for %s", entity_id)
                 continue
-            have |= self.entity_skipped.get(entity_id, set())
-            for chapter_item in chapter_items:
+            have |= series.skipped
+            for chapter_item in self.chapters[entity_id] or []:
                 number = self.file_chapter_number(chapter_item)
                 if number is not None and number not in have:
                     missing_chapters.append((entity_id, chapter_item))
@@ -673,8 +641,6 @@ class EntityDB:
     def download_missing_chapters(self, storage_path):
         if not library.has_tagged_folders(storage_path):
             raise OSError(f"Storage {storage_path} is missing or has no series folders. Is it mounted?")
-        if self.needs_skip_seed:
-            raise OSError("Skipped chapters are not set up yet, so nothing is downloaded.")
         missing_chapters = self.get_missing_chapters(storage_path)
         for entity_id, chapter_item in missing_chapters:
             try:

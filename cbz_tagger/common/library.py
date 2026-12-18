@@ -68,6 +68,18 @@ def find_series_folder(storage_path: str, entity_id: str) -> str | None:
     return matches[0] if matches else None
 
 
+def series_folders(storage_path: str) -> dict[str, str]:
+    """Every tagged series folder in storage, by series ID. Read in one pass, for listing many series at once."""
+    if not os.path.isdir(storage_path):
+        return {}
+    folders = {}
+    for name in sorted(os.listdir(storage_path)):
+        entity_id = series_id_from_folder(name)
+        if entity_id and os.path.isdir(os.path.join(storage_path, name)):
+            folders.setdefault(entity_id, name)
+    return folders
+
+
 def series_folder(storage_path: str, entity_id: str, title: str) -> str:
     """The folder name for a series: the existing one if it has a folder, otherwise a new one built from `title`."""
     return find_series_folder(storage_path, entity_id) or series_folder_name(title, entity_id)

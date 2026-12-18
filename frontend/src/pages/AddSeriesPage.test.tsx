@@ -94,9 +94,9 @@ describe('AddSeriesPage', () => {
           entity_name: 'Test Manga',
           entity_id: 'manga-1',
           backend: null,
-          enable_tracking: true,
           only_new_chapters: false,
         })
+        expect(body).not.toHaveProperty('enable_tracking')
         return HttpResponse.json({
           message: "Series 'Test Manga' added successfully",
         })

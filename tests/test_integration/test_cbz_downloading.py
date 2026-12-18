@@ -2,7 +2,9 @@ import json
 import os
 from unittest import mock
 
-SERIES_FOLDER = "Yo Kai Sangokushi Bag of Wisdom {mdx-f2def508-4407-471c-bf2c-86bea3e4e592}"
+from cbz_tagger.database.entity_db import MonitoredSeries
+
+SERIES_FOLDER = "Yo-Kai Sangokushi Bag of Wisdom {mdx-f2def508-4407-471c-bf2c-86bea3e4e592}"
 
 
 @mock.patch("cbz_tagger.entities.chapter_entity.ChapterEntity.download_file")
@@ -16,15 +18,12 @@ def test_download_cbz_files_with_only_new_chapters(mock_download_file, integrati
 
     mock_download_file.side_effect = capture_download_file
 
-    # Assert we can add a "tracked" entity to the database that only downloads new chapters
-    integration_scanner.entity_database.add_entity(
-        manga_name, manga_id, track=True, only_new_chapters=True, storage_path=integration_scanner.storage_path
+    # Assert we can monitor a series that only downloads new chapters
+    integration_scanner.entity_database.monitor_series(
+        manga_id, manga_name, only_new_chapters=True, storage_path=integration_scanner.storage_path
     )
-    assert len(integration_scanner.entity_database.entity_skipped[manga_id]) == 3
-    assert integration_scanner.entity_database.entity_map == {
-        "Yo Kai Sangokushi Bag of Wisdom": "f2def508-4407-471c-bf2c-86bea3e4e592"
-    }
-    assert integration_scanner.entity_database.entity_tracked == {"f2def508-4407-471c-bf2c-86bea3e4e592"}
+    assert len(integration_scanner.entity_database.monitored[manga_id].skipped) == 3
+    assert list(integration_scanner.entity_database.monitored) == [manga_id]
     assert integration_scanner.entity_database.get_missing_chapters(integration_scanner.storage_path) == []
 
     # Mock download chapter to check it isn't doing anything
@@ -48,16 +47,12 @@ def test_download_cbz_files_with_all_chapters(mock_download_file, integration_sc
 
     mock_download_file.side_effect = capture_download_file
 
-    # Assert we can add a "tracked" entity to the database, which creates its series folder
-    integration_scanner.entity_database.add_entity(
-        manga_name, manga_id, track=True, storage_path=integration_scanner.storage_path
+    # Assert we can monitor a series, which creates its series folder
+    integration_scanner.entity_database.monitor_series(
+        manga_id, manga_name, storage_path=integration_scanner.storage_path
     )
-    assert integration_scanner.entity_database.entity_skipped == {}
+    assert integration_scanner.entity_database.monitored == {manga_id: MonitoredSeries()}
     assert os.listdir(integration_scanner.storage_path) == [SERIES_FOLDER]
-    assert integration_scanner.entity_database.entity_map == {
-        "Yo Kai Sangokushi Bag of Wisdom": "f2def508-4407-471c-bf2c-86bea3e4e592"
-    }
-    assert integration_scanner.entity_database.entity_tracked == {"f2def508-4407-471c-bf2c-86bea3e4e592"}
     missing_chapters = len(integration_scanner.entity_database.get_missing_chapters(integration_scanner.storage_path))
     assert missing_chapters == 3
 
@@ -85,19 +80,17 @@ def test_download_cbz_files_with_all_chapters(mock_download_file, integration_sc
     assert result["metadata"]["type"] == "comicSeries"
     assert result["metadata"]["status"] == "Continuing"
 
-    # Test tracking removal
-    integration_scanner.entity_database.remove_entity_id_from_tracking(manga_id)
-    assert integration_scanner.entity_database.entity_tracked == set()
-
-    # Test full deletion
+    # Archiving drops the series and its cache, and leaves its files
     assert len(integration_scanner.entity_database.authors) >= 1
     assert len(integration_scanner.entity_database.chapters) >= 1
     assert len(integration_scanner.entity_database.covers) >= 1
     assert len(integration_scanner.entity_database.metadata) >= 1
     assert len(integration_scanner.entity_database.volumes) >= 1
-    integration_scanner.entity_database.delete_entity_id(manga_id, "Yo Kai Sangokushi Bag of Wisdom")
+    integration_scanner.entity_database.archive_series(manga_id)
+    assert integration_scanner.entity_database.monitored == {}
     assert len(integration_scanner.entity_database.authors) >= 1
     assert len(integration_scanner.entity_database.chapters) == 0
     assert len(integration_scanner.entity_database.covers) == 0
     assert len(integration_scanner.entity_database.metadata) == 0
     assert len(integration_scanner.entity_database.volumes) == 0
+    assert os.listdir(os.path.join(integration_scanner.storage_path, SERIES_FOLDER)) != []

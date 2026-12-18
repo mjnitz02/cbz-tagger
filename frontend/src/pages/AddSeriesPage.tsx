@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/select'
 import { apiClient } from '@/lib/api-client'
 
-type TrackingMode = 'All chapters' | 'Only new chapters' | 'Disable Tracking'
+type TrackingMode = 'All chapters' | 'Only new chapters'
 
 const BUSY_MESSAGE = 'Scanner is busy. Please wait and try again.'
 
@@ -76,7 +76,6 @@ function AddSeriesPage() {
           entity_name: selectedTitleName!,
           entity_id: selectedResult!.entity_id,
           backend,
-          enable_tracking: trackingMode !== 'Disable Tracking',
           only_new_chapters: trackingMode === 'Only new chapters',
         },
       })
@@ -218,9 +217,7 @@ function AddSeriesPage() {
           value={trackingMode}
           onValueChange={(value) => setTrackingMode(value as TrackingMode)}
         >
-          {(
-            ['All chapters', 'Only new chapters', 'Disable Tracking'] as const
-          ).map((mode) => (
+          {(['All chapters', 'Only new chapters'] as const).map((mode) => (
             <div key={mode} className="flex items-center gap-2">
               <RadioGroupItem value={mode} id={`tracking-${mode}`} />
               <Label htmlFor={`tracking-${mode}`}>{mode}</Label>

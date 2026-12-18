@@ -13,15 +13,13 @@ class FileScanner:
         self.entity_database = self.load()
 
     def load(self) -> EntityDB:
-        entity_database = EntityDB.load(root_path=self.config_path)
-        entity_database.seed_skipped(self.storage_path)
-        return entity_database
+        return EntityDB.load(root_path=self.config_path)
 
     def reload_scanner(self):
         self.entity_database = self.load()
 
     def to_state(self):
-        return self.entity_database.to_state()
+        return self.entity_database.to_state(self.storage_path)
 
     def run(self):
         logger.info("Refresh started. %s", datetime.now())
@@ -29,5 +27,5 @@ class FileScanner:
         self.entity_database = self.load()
 
         # Refresh the database to check for manga updates and download new chapters
-        if self.entity_database.has_tracked_entities:
+        if self.entity_database.monitored:
             self.entity_database.refresh(self.storage_path)

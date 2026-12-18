@@ -57,6 +57,12 @@ system.
 >v6.0.0 changes the library layout and is not backwards compatible. Series are written to new ID-tagged folders
 >(see **Library layout** above), and folders created by earlier versions are not recognised or moved.
 
+>[!WARNING]
+>v7.0.0 changes the catalog format. On first start it converts `entity_db.json` and keeps the old file beside it
+>as `entity_db.v6.json`. Only a catalog that v6.2 has already run against can be converted: upgrade from an earlier
+>version to v6.2 first and let it start once. Series are now either monitored (kept up to date) or archived (left on
+>disk, never refreshed). Archiving replaces delete and never removes files.
+
 >[!IMPORTANT]
 >As of v5.2.0 images are published to `ghcr.io/mjnitz02/cbz-tagger`. The old Docker Hub repository
 >(`mjnitz02/cbz_tagger`) is deprecated and will not receive new releases — update your image reference to keep

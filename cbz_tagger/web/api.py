@@ -114,7 +114,6 @@ class AddSeriesRequest(BaseModel):
     entity_name: str
     entity_id: str
     backend: dict[str, str] | None = None
-    enable_tracking: bool = True
     only_new_chapters: bool = False
 
 
@@ -135,15 +134,6 @@ class MessageResponse(BaseModel):
 class ScannerStatusResponse(BaseModel):
     busy: bool
     scanner_initialized: bool
-
-
-class SeriesSummary(BaseModel):
-    name: str
-    entity_id: str
-
-
-class SeriesListResponse(BaseModel):
-    series: list[SeriesSummary]
 
 
 class ChapterSummary(BaseModel):
@@ -173,7 +163,6 @@ class SeriesStateItem(BaseModel):
     name: str
     name_link: str
     status: str
-    tracked: bool
     latest_chapter: str | None
     latest_chapter_date: datetime | None
     metadata_updated: str | None
@@ -247,25 +236,20 @@ def refresh_scanner_operation():
     scanner.run()
 
 
-def add_series_operation(
-    entity_name: str, entity_id: str, backend: dict | None, enable_tracking: bool, only_new_chapters: bool
-):
-    """Add a new series to the scanner."""
-    scanner.entity_database.add_entity(
-        entity_name,
+def add_series_operation(entity_name: str, entity_id: str, backend: dict | None, only_new_chapters: bool):
+    """Start monitoring a series. `entity_name` titles its folder if it does not have one yet."""
+    scanner.entity_database.monitor_series(
         entity_id,
-        manga_name=None,
+        entity_name,
         backend=backend,
-        update=True,
-        track=enable_tracking,
         only_new_chapters=only_new_chapters,
         storage_path=scanner.storage_path,
     )
 
 
-def delete_series_operation(entity_id: str, entity_name: str):
-    """Delete a series from the scanner."""
-    scanner.entity_database.delete_entity_id(entity_id, entity_name)
+def archive_series_operation(entity_id: str):
+    """Stop monitoring a series. Its files stay on disk."""
+    scanner.entity_database.archive_series(entity_id)
 
 
 def set_skipped_operation(entity_id: str, skipped: list[float]):
@@ -317,12 +301,6 @@ def check_proxy_status_operation() -> tuple[str, str]:
     return "bad", "0.0.0.0"
 
 
-def get_series_list_operation():
-    """Get the list of all series in the database."""
-    scanner.reload_scanner()
-    return list(scanner.entity_database.entity_map.items())
-
-
 def get_chapters_operation(entity_id: str):
     """Get each listed chapter of a series and whether it is on disk, skipped or missing."""
     scanner.reload_scanner()
@@ -360,14 +338,6 @@ async def get_scanner_state():
     loop = asyncio.get_event_loop()
     state = await loop.run_in_executor(None, get_scanner_state_operation)
     return {"series": state}
-
-
-@app.get("/api/scanner/series", response_model=SeriesListResponse)
-async def get_series_list():
-    """Get the list of all series."""
-    loop = asyncio.get_event_loop()
-    series_list = await loop.run_in_executor(None, get_series_list_operation)
-    return {"series": [{"name": name, "entity_id": entity_id} for name, entity_id in series_list]}
 
 
 @app.get("/api/scanner/series/{entity_id}/chapters", response_model=ChaptersResponse)
@@ -417,17 +387,16 @@ async def add_series(request: AddSeriesRequest):
         request.entity_name,
         request.entity_id,
         request.backend,
-        request.enable_tracking,
         request.only_new_chapters,
     )
     return {"message": f"Series '{request.entity_name}' added successfully"}
 
 
 @app.delete("/api/scanner/series/{entity_id}", response_model=MessageResponse)
-async def delete_series(entity_id: str, entity_name: str):
-    """Delete a series from the scanner."""
-    await run_scanner_operation(delete_series_operation, entity_id, entity_name)
-    return {"message": f"Series '{entity_name}' deleted successfully"}
+async def archive_series(entity_id: str):
+    """Archive a series: stop monitoring it and drop its cached data. Its files stay on disk."""
+    await run_scanner_operation(archive_series_operation, entity_id)
+    return {"message": "Series archived successfully"}
 
 
 @app.put("/api/scanner/series/{entity_id}/skipped", response_model=MessageResponse)

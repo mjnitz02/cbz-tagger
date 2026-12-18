@@ -38,7 +38,7 @@ def test_download_chapter_fails_with_page_download_failure(
     mock_entity_db_downloader.chapters.download.assert_called_once()
     mock_entity_db_downloader.build_chapter_cbz.assert_not_called()
 
-    manga_name = next(iter(name for name, id in mock_entity_db_downloader.entity_map.items() if id == manga_request_id))
+    manga_name = mock_entity_db_downloader.metadata[manga_request_id].title
     folder = library.series_folder_name(manga_name, manga_request_id)
     chapter_name = f"{library.clean_title(manga_name)} - Chapter {chapter_item.padded_chapter_string}"
     assert not os.path.exists(os.path.join(storage_path, folder, chapter_name))
@@ -55,7 +55,7 @@ def test_download_chapter_fails_with_missing_cbz_file_failure(
     mock_entity_db_downloader.chapters.download.assert_called_once()
     mock_entity_db_downloader.build_chapter_cbz.assert_called_once()
 
-    manga_name = next(iter(name for name, id in mock_entity_db_downloader.entity_map.items() if id == manga_request_id))
+    manga_name = mock_entity_db_downloader.metadata[manga_request_id].title
     folder = library.series_folder_name(manga_name, manga_request_id)
     chapter_name = f"{library.clean_title(manga_name)} - Chapter {chapter_item.padded_chapter_string}"
     assert not os.path.exists(os.path.join(storage_path, folder, chapter_name))
@@ -77,11 +77,11 @@ def test_download_chapter_writes_into_the_existing_series_folder(
     assert os.listdir(storage_path) == [folder]
 
 
-def test_download_chapter_creates_a_tagged_folder_for_a_new_series(
+def test_download_chapter_names_a_missing_folder_from_the_metadata_title(
     mock_entity_db_downloader, manga_request_id, chapter_request_response, storage_path
 ):
     chapter_item = [ChapterEntity(data) for data in chapter_request_response["data"]][0]
-    manga_name = next(iter(name for name, id in mock_entity_db_downloader.entity_map.items() if id == manga_request_id))
+    manga_name = mock_entity_db_downloader.metadata[manga_request_id].title
 
     mock_entity_db_downloader.download_chapter(manga_request_id, chapter_item, storage_path)
 

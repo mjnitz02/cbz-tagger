@@ -9,6 +9,7 @@ from cbz_tagger.database.author_entity_db import AuthorEntityDB
 from cbz_tagger.database.chapter_entity_db import ChapterEntityDB
 from cbz_tagger.database.cover_entity_db import CoverEntityDB
 from cbz_tagger.database.entity_db import EntityDB
+from cbz_tagger.database.entity_db import MonitoredSeries
 from cbz_tagger.database.metadata_entity_db import MetadataEntityDB
 from cbz_tagger.database.volume_entity_db import VolumeEntityDB
 from cbz_tagger.entities.author_entity import AuthorEntity
@@ -61,7 +62,6 @@ def mock_chapter_db(chapter_request_response, manga_request_id):
 @pytest.fixture
 def mock_entity_db_with_saving(
     temp_dir,
-    manga_name,
     manga_request_id,
     mock_author_db,
     mock_cover_db,
@@ -70,8 +70,7 @@ def mock_entity_db_with_saving(
     mock_chapter_db,
 ):
     entity_db = EntityDB(temp_dir)
-    entity_db.entity_map = {manga_name: manga_request_id}
-    entity_db.entity_names = {manga_request_id: "Oshimai"}
+    entity_db.monitored = {manga_request_id: MonitoredSeries()}
     entity_db.authors = mock_author_db
     entity_db.covers = mock_cover_db
     entity_db.metadata = mock_metadata_db
